@@ -1,0 +1,62 @@
+services:
+  claim-attester:
+    build:
+      context: ./claim-attester
+    restart: unless-stopped
+    ports:
+      - "${CLAIM_ATTESTER_PORT:-8787}:8787"
+    environment:
+      PORT: "8787"
+      HOST: "0.0.0.0"
+      CHAIN_ID: "${CHAIN_ID:-56}"
+      RPC_URL: "${RPC_URL:-https://bsc-dataseed.binance.org}"
+      CLAIM_FACTORY: "${CLAIM_FACTORY:?CLAIM_FACTORY is required}"
+      CLAIM_ATTESTER_PRIVATE_KEY: "${CLAIM_ATTESTER_PRIVATE_KEY:?CLAIM_ATTESTER_PRIVATE_KEY is required}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      BINANCE_SQUARE_DETAIL_API: "${BINANCE_SQUARE_DETAIL_API:-}"
+      CLAIM_ATTEST_TTL_SECONDS: "${CLAIM_ATTEST_TTL_SECONDS:-1800}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  arena-campaigns:
+    build:
+      context: ./arena-campaigns
+    restart: unless-stopped
+    ports:
+      - "${ARENA_CAMPAIGNS_PORT:-8788}:8788"
+    environment:
+      PORT: "8788"
+      HOST: "0.0.0.0"
+      ARENA_CAMPAIGNS_DATA: "/data/campaigns.json"
+      ARENA_ADMIN_TOKEN: "${ARENA_ADMIN_TOKEN:?ARENA_ADMIN_TOKEN is required}"
+    volumes:
+      - arena_campaigns_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  keeper:
+    build:
+      context: ./keeper
+    restart: unless-stopped
+    environment:
+      CHAIN_ID: "${CHAIN_ID:-56}"
+      RPC_URL: "${RPC_URL:-https://bsc-dataseed.binance.org}"
+      PAD3: "${PAD3:-0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29}"
+      PREGATE_VAULT: "${PREGATE_VAULT:-}"
+      CLAIM_FACTORY: "${CLAIM_FACTORY:-}"
+      PREGATE_TOKENS: "${PREGATE_TOKENS:-}"
+      INTERVAL_SECONDS: "${INTERVAL_SECONDS:-15}"
+      ARENA_LOOKBACK: "${ARENA_LOOKBACK:-50}"
+      PREGATE_LOOKBACK: "${PREGATE_LOOKBACK:-100}"
+      PREGATE_SLIPPAGE_BPS: "${PREGATE_SLIPPAGE_BPS:-100}"
+      KEEPER_BROADCAST: "${KEEPER_BROADCAST:-false}"
+      KEEPER_PRIVATE_KEY: "${KEEPER_PRIVATE_KEY:-}"
+
+volumes:
+  arena_campaigns_data:

@@ -129,6 +129,10 @@ export const GANG_GENS = {
       promotePoolFactory: '0x7a68A65d27591a21C44f91015F930422BA79F1c2',
       // GangCallBond, 2026-11-09, block 141708762 (docs/TESTNET-CALL-BOND-2026-11-09.md)
       callBond: '0xBE2B8519278E9D31B6c4040bAd35f727fD5d2A70',
+      // claim-burn-v1 (指名悬赏认领), 2026-12-01, block 145931188 (allowed on GangHandlerAdmin; registry 0xDd63…D83a)
+      claimFactory: '0xbb4A695F1208aBFeAAeF6670b08d19F945d9884B',
+      // GangPreGateVault (玻璃房开闸蓄水池), 2026-12-01, block 145931144
+      preGateVault: '0x07Fa95c32fb08a229393229794B4E3e21c547D80',
     },
     // 2026-10-31, pad block 139940227: 2.0 with the graduation target the creator picks (GRAD_BNB_TIERS, createWithGradTarget;
     // docs/SPEC-CURVE-GRAD-TARGET-2026-10-31.md), the create target until 3.0; buy-back factory buyback-burn-v4, split-v1,
