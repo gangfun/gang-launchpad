@@ -33,7 +33,12 @@ GANG_MAINNET_OK=true forge script script/DeployGangClaimModuleFactory.s.sol:Depl
   --rpc-url "$BSC_MAINNET_RPC" --broadcast --slow
 ```
 
-> 主网部署后，用 Safe 执行脚本输出的 `GangHandlerAdmin.setFactory(<CLAIM_FACTORY>, true)`。
+> 主网部署后，用 Safe 执行脚本输出的 `GangHandlerAdmin.setFactory(<CLAIM_FACTORY>, true)`，也可用内置工具直接生成 Safe Transaction Builder JSON 批处理文件：
+> ```bash
+> node scripts/gen-wave1-safe-batch.mjs \
+>   --factory "$CLAIM_FACTORY" \
+>   --out docs/MAINNET-WAVE1-CLAIM-SAFE-BATCH.json
+> ```
 
 ### 1.2 启动 `backend/claim-attester` 服务
 ```bash
@@ -172,6 +177,14 @@ VITE_PREGATE_VAULT=<MAINNET_PREGATE_VAULT>
 上线后将主网/测试网地址写入 `skill/gang-cli/src/gangpad.js`（或先通过环境变量验证）：
 - `GANG_CLAIM_FACTORY` / `GANG_TESTNET_CLAIM_FACTORY`
 - `GANG_PREGATE_VAULT` / `GANG_TESTNET_PREGATE_VAULT`
+
+### 一键编排三大后端服务（Docker Compose）
+可用 [docker-compose.innovations.yml](../backend/docker-compose.innovations.yml) 一键拉起 `claim-attester`（8787）、`arena-campaigns`（8788，持久化卷）与 `keeper`（默认 dry-run）：
+```bash
+cp backend/innovations.env.example backend/.env.innovations
+# 按部署产物填写 CLAIM_FACTORY / PREGATE_VAULT / CLAIM_ATTESTER_PRIVATE_KEY / ARENA_ADMIN_TOKEN
+docker compose -f backend/docker-compose.innovations.yml --env-file backend/.env.innovations up -d --build
+```
 
 ### Keeper 巡检服务（`backend/keeper`）
 默认 dry-run；传 `--broadcast` 或 `KEEPER_BROADCAST=true`（搭配无管理员权限的低余额 Gas 钱包 `KEEPER_PRIVATE_KEY`）开启自动上链：

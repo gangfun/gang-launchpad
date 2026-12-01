@@ -66,6 +66,7 @@ contract ClaimBountyTestnetAcceptance is Script {
             Pad3VanityDeployer(vanity).tokenInitCodeHash(NAME, SYMBOL, "", pad.taxHandler(), TAX_BPS, TAX_BPS, false);
         (bytes32 tokSalt, address expectedToken) = Pad3VanitySalt.find(vanity, dev, initHash);
 
+        uint256 seedBnb = vm.envOr("SEED_BNB", SEED_BNB);
         vm.startBroadcast(devPk);
         address modAddr =
             factory.create(expectedToken, wbnb, PLATFORM_GITHUB, targetHash, CLAIM_DURATION, 0, address(0), modSalt);
@@ -76,7 +77,7 @@ contract ClaimBountyTestnetAcceptance is Script {
         address tok = Pad3Module(payable(address(pad))).createWithSalt(tokSalt, createCall);
         GangClaimModule mod = GangClaimModule(modAddr);
         mod.bind(tok);
-        mod.fundBnb{value: SEED_BNB}();
+        mod.fundBnb{value: seedBnb}();
 
         bytes32 proofHash = keccak256(abi.encodePacked("https://gist.github.com/gangfun/acceptance-", block.timestamp));
         uint64 expiresAt = uint64(block.timestamp + 30 minutes);
@@ -103,7 +104,7 @@ contract ClaimBountyTestnetAcceptance is Script {
         vm.stopBroadcast();
 
         if (tok != expectedToken) revert Check("token address mismatch");
-        if (mod.bountyHeld() != SEED_BNB) revert Check("bountyHeld != SEED_BNB");
+        if (mod.bountyHeld() != seedBnb) revert Check("bountyHeld != seedBnb");
         if (uint8(mod.state()) != uint8(GangClaimModule.ClaimState.CLAIM_REQUESTED)) {
             revert Check("state != CLAIM_REQUESTED");
         }

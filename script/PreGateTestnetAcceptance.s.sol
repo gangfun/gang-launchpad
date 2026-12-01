@@ -87,18 +87,20 @@ contract PreGateTestnetAcceptance is Script {
         );
         bytes memory data = abi.encodeCall(Pad3Module.createWithSalt, (salt, inner));
 
+        uint256 queueBnb = vm.envOr("QUEUE_BNB", QUEUE_BNB);
         vm.startBroadcast(pk);
         address tok = IGangAgentWindow(address(pad)).createWithAgentWindow(WINDOW_MINUTES, data);
         PreGateTestDepositor dep = new PreGateTestDepositor();
-        // Queue -> test free cancel before 30s lock -> re-queue for Phase 2 execution
-        dep.depositBnb{value: QUEUE_BNB}(vault, tok);
+        // Queue -> test free cancel before 30s lock -> sweep back -> re-queue for Phase 2 execution
+        dep.depositBnb{value: queueBnb}(vault, tok);
         dep.cancel(vault, tok);
-        dep.depositBnb{value: QUEUE_BNB}(vault, tok);
+        dep.sweepBnb(payable(dev));
+        dep.depositBnb{value: queueBnb}(vault, tok);
         vm.stopBroadcast();
 
         if (tok != expectedTok) revert Check("token address mismatch");
         (GangPreGateVault.State st,,, uint32 cnt, uint256 totalDep,,,,) = vault.pools(tok);
-        if (st != GangPreGateVault.State.QUEUING || cnt != 1 || totalDep != QUEUE_BNB) revert Check("pool state");
+        if (st != GangPreGateVault.State.QUEUING || cnt != 1 || totalDep != queueBnb) revert Check("pool state");
 
         uint40 openAt = IGangAgentWindow(address(pad)).agentOpenAt(tok);
         console.log("TOKEN     ", tok);
