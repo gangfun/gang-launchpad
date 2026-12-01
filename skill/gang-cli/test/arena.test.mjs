@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { encodeFunctionData } from 'viem'
-import { ARENA_ABI, ARENA_ERRORS, ARENA_STATES } from '../src/arena.js'
+import { encodeFunctionData, parseEther } from 'viem'
+import { ARENA_ABI, ARENA_ERRORS, ARENA_STATES, parseArenaCreateSpec } from '../src/arena.js'
 
 test('ARENA_ABI encodes exact selectors matching IGangArena.sol', () => {
   const tok = '0x111111111111111111111111111111111111abcd'
@@ -18,4 +18,32 @@ test('ARENA_ABI encodes exact selectors matching IGangArena.sol', () => {
   assert.deepEqual(ARENA_STATES, ['NONE', 'ACTIVE', 'SETTLED'])
   assert.ok(ARENA_ERRORS.includes('error ArenaEnded()'))
   assert.ok(ARENA_ERRORS.includes('error NotSettledLoser()'))
+})
+
+test('parseArenaCreateSpec validates all on-chain Pad3ArenaModule bounds and encodes createArena', () => {
+  const ok = parseArenaCreateSpec({
+    sidesRaw: 'DeepSeek Red:DSR:0x1111111111111111111111111111111111111111,Claude Blue:CLB',
+    grad: '6',
+    durationMin: '120',
+    agentWindowMin: '5',
+    deserterBps: '200',
+    taxBps: '200',
+    seedBnb: '0.4',
+  })
+  assert.equal(ok.error, undefined)
+  assert.equal(ok.sides.length, 2)
+  assert.equal(ok.sides[0].symbol, 'DSR')
+  assert.equal(ok.params.gradBnb, parseEther('6'))
+  assert.equal(ok.params.duration, 7200)
+  assert.equal(ok.params.seedAmount, parseEther('0.4'))
+
+  const encoded = encodeFunctionData({ abi: ARENA_ABI, functionName: 'createArena', args: [ok.sides, ok.params] })
+  assert.ok(encoded.startsWith('0x') && encoded.length > 10)
+
+  // Reject invalid bounds matching Pad3ArenaModule.sol
+  assert.match(parseArenaCreateSpec({ sidesRaw: 'OnlyOne:ONE' }).error, /2 to 4/)
+  assert.match(parseArenaCreateSpec({ sidesRaw: 'A:A,B:B', durationMin: '30', agentWindowMin: '30' }).error, /strictly less/)
+  assert.match(parseArenaCreateSpec({ sidesRaw: 'A:A,B:B', seedBnb: '0.000000000000000003' }).error, /divide evenly/)
+  assert.match(parseArenaCreateSpec({ sidesRaw: 'A:A,B:B', taxBps: '50' }).error, /100 and 500/)
+  assert.match(parseArenaCreateSpec({ sidesRaw: 'A:A,B:B', grad: '10' }).error, /6, 9, 12, or 15/)
 })

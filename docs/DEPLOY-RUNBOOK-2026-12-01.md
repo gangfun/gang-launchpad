@@ -1,0 +1,156 @@
+# Gang 创新玩法部署与验收手册（Runbook · 2026-12-01）
+
+覆盖本轮三大功能在 **BSC Testnet (Chain 97)** 与 **BSC Mainnet (Chain 56)** 的分波部署、Safe 授权、服务上线与端到端验收：
+
+- **Wave 1（零升级 `GangLaunchpad3`，可当天上线）**：
+  - ② 指名悬赏认领（`GangClaimRegistry` + `GangClaimModuleFactory` + `backend/claim-attester`）
+  - ④ 玻璃房开闸（`GangPreGateVault`）
+- **Wave 2（增量升级 `GangLaunchpad3` 代理实现）**：
+  - ① AI 斗兽场 / 代币大逃杀（`Pad3ArenaModule`）
+
+> ⚠️ **安全纪律**：所有私钥、RPC Key、API Token 仅通过环境变量注入，绝不写入仓库或日志。主网广播前必须显式设置 `GANG_MAINNET_OK=true`。
+
+---
+
+## 一、Wave 1A：② 指名悬赏认领（Claim-or-Burn）
+
+### 1.1 部署合约（Testnet / Mainnet）
+必需环境变量：
+- `DEPLOYER_PRIVATE_KEY`：部署者私钥
+- `HANDLER_ADMIN`：`GangHandlerAdmin` 地址（主网 3.0 为 `0xC833CEC2B283759003945C0Bf8C048aB1949Af76`）
+- `CLAIM_ATTESTER`：链下验证服务签发地址（专职热签，无资金权限）
+- `CLAIM_GUARDIAN`：哨兵地址（仅可在 6 小时挑战期内驳回无效认领，无资金权限）
+- `CLAIM_CHALLENGE_WINDOW`（可选，默认 `21600` = 6h；测试网可设 `3600` = 1h）
+- 主网加设：`GANG_MAINNET_OK=true`
+
+```bash
+# Testnet (Chain 97) — 脚本会自动检查 wiring + checkCode，并在 deployer 拥有 admin 时自动 setFactory
+forge script script/DeployGangClaimModuleFactory.s.sol:DeployGangClaimModuleFactory \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# Mainnet (Chain 56) — 脚本会打印 1 笔 Safe 批处理 calldata: GangHandlerAdmin.setFactory(factory, true)
+GANG_MAINNET_OK=true forge script script/DeployGangClaimModuleFactory.s.sol:DeployGangClaimModuleFactory \
+  --rpc-url "$BSC_MAINNET_RPC" --broadcast --slow
+```
+
+> 主网部署后，用 Safe 执行脚本输出的 `GangHandlerAdmin.setFactory(<CLAIM_FACTORY>, true)`。
+
+### 1.2 启动 `backend/claim-attester` 服务
+```bash
+cd backend/claim-attester
+npm ci
+PORT=8787 \
+CHAIN_ID=56 \
+RPC_URL="$BSC_MAINNET_RPC" \
+CLAIM_FACTORY="$CLAIM_FACTORY" \
+CLAIM_ATTESTER_PRIVATE_KEY="$CLAIM_ATTESTER_PRIVATE_KEY" \
+GITHUB_TOKEN="$GITHUB_TOKEN" \
+node src/index.js
+```
+健康检查：`curl -s http://127.0.0.1:8787/health`
+
+> **主网开放币安广场前核对项**：找一条公开币安广场帖子 ID，执行
+> `curl -s "https://www.binance.com/bapi/composite/v1/public/pgc/openApi/content/detail?id=<postId>"`
+> 确认 `author.username` / `author.squareUid` / `body` 字段名与 `backend/claim-attester/src/verify.js` 一致；若未核对完成，一期可先主打 X + GitHub。
+
+### 1.3 测试网端到端验收
+```bash
+# Phase 1: 克隆模块 + 创建 0xabcd 悬赏币 + 绑定 + fundBnb(0.02) + EIP-712 requestClaim
+PHASE=1 CLAIM_FACTORY="$TESTNET_CLAIM_FACTORY" \
+  forge script script/ClaimBountyTestnetAcceptance.s.sol:ClaimBountyTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# 等待 challengeWindow（测试网 1h）到达 UNLOCK_AT 后执行 Phase 2: finalizeClaim 并校验全额 WBNB 到账
+PHASE=2 MODULE="$MODULE" \
+  forge script script/ClaimBountyTestnetAcceptance.s.sol:ClaimBountyTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+```
+
+---
+
+## 二、Wave 1B：④ 玻璃房开闸（`GangPreGateVault`）
+
+### 2.1 部署合约（零升级，无需任何 Safe 权限）
+可选环境变量：
+- `PREGATE_KEEPER`：开闸后前 30 秒优先执行地址（带紧滑点 `minTokensOut` 防止第三方夹击；传 `0x0` 则完全无许可）
+
+```bash
+# Testnet (Chain 97)
+PREGATE_KEEPER="$KEEPER_ADDR" forge script script/DeployGangPreGateVault.s.sol:DeployGangPreGateVault \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# Mainnet (Chain 56)
+GANG_MAINNET_OK=true PREGATE_KEEPER="$KEEPER_ADDR" \
+  forge script script/DeployGangPreGateVault.s.sol:DeployGangPreGateVault \
+  --rpc-url "$BSC_MAINNET_RPC" --broadcast --slow
+```
+
+### 2.2 测试网端到端验收
+```bash
+# Phase 1: 创建 2 分钟 Agent 窗代币 + 排队 0.05 BNB + 测撤单退款 + 重新排队
+PHASE=1 PREGATE_VAULT="$TESTNET_PREGATE_VAULT" \
+  forge script script/PreGateTestnetAcceptance.s.sol:PreGateTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# 等待 2 分钟到 OPEN_AT 后执行 Phase 2: 开闸批量买 + 未毕业内盘按份额退出 + 回收 BNB
+PHASE=2 PREGATE_VAULT="$TESTNET_PREGATE_VAULT" TOKEN="$TOKEN" DEPOSITOR="$DEPOSITOR" \
+  forge script script/PreGateTestnetAcceptance.s.sol:PreGateTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+```
+
+---
+
+## 三、Wave 2：① AI 斗兽场（`Pad3ArenaModule`）
+
+### 3.1 增量升级 `GangLaunchpad3` 实现
+`Pad3ArenaModule` 通过 `Pad3Impl` 随 `Pad3Module` 与 `GangLaunchpad3` 新实现一起部署，并由 `DeployGangLaunchpad3` / `UpgradeGangLaunchpad3` 完成全量字节码、依赖库与存储布局校验：
+
+```bash
+# 本地升级前必跑的布局与升级回归检查
+forge test --match-path "test/gang3/(GangLaunchpad3Layout|Pad3Upgrade|Pad3Arena|Pad3AgentWindow|Pad3GradReward|Pad3MixedSolvency).t.sol"
+```
+
+升级完成后，由 `GangLaunchpad3` Owner（测试网 deployer / 主网 Safe）执行 3 笔初始化配置：
+1. `setArenaDeps(seedVault, handlerAdmin, buybackFactory)`（其中 `seedVault` 不可为 `pad` 自身，`buybackFactory` 为 `buyback-burn-v4` 工厂）
+2. `setArenaCurator(officialCurator, true)`
+3. `setArenaOpen(true, false)`（一期开启策展人白名单模式，集中打透每日黄金档主赛）
+
+### 3.2 测试网端到端验收（30 分钟赛程）
+```bash
+# Phase 1: 克隆双边 100% GangBuybackSplitter + 开 1v1 擂台（30m 时长 / 1m Agent 窗 / 2% 逃兵税 / 0.04 BNB 种子）
+PHASE=1 GANG_PAD3="$TESTNET_PAD3" BUYBACK_FACTORY="$TESTNET_BB_FACTORY" \
+  forge script script/ArenaTestnetAcceptance.s.sol:ArenaTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# Phase 2（1 分钟 OPEN_AT 后）: 普通钱包双边买入 + 卖出一半蓝方验证 2% 逃兵税与 trySell 精确报价
+PHASE=2 GANG_PAD3="$TESTNET_PAD3" ARENA_ID="$ARENA_ID" TRADER="$TRADER" \
+  forge script script/ArenaTestnetAcceptance.s.sol:ArenaTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+
+# Phase 3（30 分钟 END_AT 后）: 结算擂台 + 校验赢家战利品销毁与解锁 + 败方冻结与 30% BNB 退款
+PHASE=3 GANG_PAD3="$TESTNET_PAD3" ARENA_ID="$ARENA_ID" TRADER="$TRADER" \
+  forge script script/ArenaTestnetAcceptance.s.sol:ArenaTestnetAcceptance \
+  --rpc-url "$BSC_TESTNET_RPC" --broadcast --slow
+```
+
+---
+
+## 四、前端与 CLI 配置同步
+
+### 前端 (`web/.env.production`)
+```bash
+VITE_CHAIN_ID=56
+VITE_PAD3=0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29
+VITE_CLAIM_ATTESTER_URL=https://claim-api.gang.fun
+VITE_PREGATE_VAULT=<MAINNET_PREGATE_VAULT>
+```
+
+### CLI (`@gangfun/cli`)
+上线后将主网/测试网地址写入 `skill/gang-cli/src/gangpad.js`（或先通过环境变量验证）：
+- `GANG_CLAIM_FACTORY` / `GANG_TESTNET_CLAIM_FACTORY`
+- `GANG_PREGATE_VAULT` / `GANG_TESTNET_PREGATE_VAULT`
+
+### Keeper 巡检清单
+- `GangClaimModule`：原生实现 `previewWork()` / `work()`，现有 keeper 列表加入工厂新克隆模块即可自动完成毕业同步、到期自动付款、逾期转销毁及 TWAP 分块回购。
+- `GangPreGateVault`：keeper 监听 `openAt`，在 `[openAt, openAt + 30s)` 内以 `pad.tryBuy` 报价减 1% 作为 `minTokensOut` 调用 `execute(token, minTokensOut)`。
+- `Pad3ArenaModule`：keeper 轮询 `canSettleArena(arenaId)`，在倒计时归零或提前 KO 时立即触发 `settleArena(arenaId)`。

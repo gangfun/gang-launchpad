@@ -1,12 +1,13 @@
 import {
-  createPublicClient, encodeFunctionData, formatUnits, getAddress, isAddress, parseAbi,
+  createPublicClient, encodeFunctionData, formatUnits, getAddress, isAddress, keccak256, parseAbi, parseEther, toHex, zeroAddress,
 } from 'viem'
 import { NOT_ON_MAINNET, padNets, rpcTransport } from './gangpad.js'
+import { FACTORY_ABI as BUYBACK_FACTORY_ABI } from './buyback.js'
 import { walletFor } from './fair.js'
 import { revertOf as revertIn, step } from './steps.js'
 
 /**
- * `gang arena <list|status|settle|refund> [--id <n>] [--token <0x…>] [--who <0x…>] [--testnet]`
+ * `gang arena <list|status|create|settle|refund> [--id <n>] [--token <0x…>] [--sides "Red:RED,Blue:BLU"] [--testnet]`
  * — Pad3ArenaModule (AI 斗兽场 / 代币大逃杀) on GangLaunchpad 3.0.
  */
 
@@ -26,6 +27,7 @@ const ERC20_META_ABI = parseAbi([
 ])
 
 export const ARENA_ABI = parseAbi([
+  'function owner() view returns (address)',
   'function setArenaOpen(bool open, bool permissionless)',
   'function setArenaCurator(address curator, bool allowed)',
   'function setArenaDeps(address seedVault, address handlerAdmin, address buybackFactory)',
@@ -55,6 +57,95 @@ export const ARENA_ABI = parseAbi([
 
 export const ARENA_EVENT_ABIS = [ARENA_ABI]
 
+const GRAD_TIERS = new Set([6, 9, 12, 15])
+
+export function parseArenaCreateSpec({
+  sidesRaw,
+  grad = '9',
+  durationMin = '120',
+  agentWindowMin = '5',
+  deserterBps = '200',
+  taxBps = '200',
+  overtimeWindowMin = '5',
+  overtimeStepMin = '3',
+  maxOvertimes = '3',
+  seedBnb = '0',
+}) {
+  const entries = String(sidesRaw ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  if (entries.length < 2 || entries.length > 4) {
+    return { error: '--sides must list 2 to 4 comma-separated sides as "Name:SYMBOL[:0xCaptain]"' }
+  }
+  const sides = []
+  for (const raw of entries) {
+    const [name, symbol, capRaw = '', logoURI = '', metaURI = ''] = raw.split(':').map((x) => x.trim())
+    if (!name || !symbol) return { error: `invalid side "${raw}": expected "Name:SYMBOL[:0xCaptain]"` }
+    let captain = zeroAddress
+    if (capRaw) {
+      if (!isAddress(capRaw)) return { error: `invalid captain address "${capRaw}" in side "${name}"` }
+      captain = getAddress(capRaw)
+    }
+    sides.push({ name, symbol, logoURI, metaURI, captain, overflowModule: zeroAddress })
+  }
+
+  const gradNum = Number(grad)
+  if (!Number.isInteger(gradNum) || !GRAD_TIERS.has(gradNum)) {
+    return { error: '--grad must be 6, 9, 12, or 15 (BNB)' }
+  }
+  const durMin = Number(durationMin)
+  if (!Number.isInteger(durMin) || durMin < 30 || durMin > 360) {
+    return { error: '--duration must be an integer between 30 and 360 (minutes)' }
+  }
+  const winMin = Number(agentWindowMin)
+  if (!Number.isInteger(winMin) || winMin < 0 || winMin > 1440 || (winMin > 0 && winMin >= durMin)) {
+    return { error: '--agent-window must be 0 or an integer strictly less than --duration (minutes)' }
+  }
+  const deserter = Number(deserterBps)
+  if (!Number.isInteger(deserter) || deserter < 0 || deserter > 500) {
+    return { error: '--deserter-bps must be an integer between 0 and 500' }
+  }
+  const tax = Number(taxBps)
+  if (!Number.isInteger(tax) || (tax !== 0 && (tax < 100 || tax > 500))) {
+    return { error: '--tax-bps must be 0 (untaxed) or an integer between 100 and 500 (1%-5%)' }
+  }
+  const otWin = Number(overtimeWindowMin)
+  if (!Number.isInteger(otWin) || otWin < 0 || otWin > 15) {
+    return { error: '--overtime-window must be an integer between 0 and 15 (minutes)' }
+  }
+  const otStep = Number(overtimeStepMin)
+  if (!Number.isInteger(otStep) || otStep < 0 || otStep > 10) {
+    return { error: '--overtime-step must be an integer between 0 and 10 (minutes)' }
+  }
+  const maxOt = Number(maxOvertimes)
+  if (!Number.isInteger(maxOt) || maxOt < 0 || maxOt > 6) {
+    return { error: '--max-overtimes must be an integer between 0 and 6' }
+  }
+  const seedStr = String(seedBnb ?? '0').trim() || '0'
+  if (!/^\d+(\.\d{1,18})?$/.test(seedStr)) return { error: `--seed must be a valid BNB amount (got "${seedStr}")` }
+  const seedWei = parseEther(seedStr)
+  if (seedWei % BigInt(sides.length) !== 0n) {
+    return { error: `--seed (${seedStr} BNB) must divide evenly across ${sides.length} sides in wei` }
+  }
+
+  return {
+    sides,
+    params: {
+      quote: zeroAddress,
+      refPool: zeroAddress,
+      gradBnb: parseEther(String(gradNum)),
+      duration: durMin * 60,
+      overtimeWindow: otWin * 60,
+      overtimeStep: otStep * 60,
+      maxOvertimes: maxOt,
+      deserterFeeBps: deserter,
+      agentWindowMinutes: winMin,
+      buyTaxBps: tax,
+      sellTaxBps: tax,
+      seedAmount: seedWei,
+    },
+    seedStr,
+  }
+}
+
 export async function simulateArena(client, from, to, functionName, args, value = 0n) {
   try {
     const res = await client.simulateContract({ account: from, address: to, abi: ARENA_ABI, functionName, args, value })
@@ -67,8 +158,8 @@ export async function simulateArena(client, from, to, functionName, args, value 
 
 export async function runArena(sub, { opt, flag, out, fail, summarize }) {
   const testnet = flag('testnet')
-  if (!sub || !['list', 'status', 'settle', 'refund'].includes(sub)) {
-    return fail('usage: gang arena <list|status|settle|refund> [--id <arenaId>] [--token <loserToken>] [--who <0x…>] [--testnet]')
+  if (!sub || !['list', 'status', 'create', 'settle', 'refund'].includes(sub)) {
+    return fail('usage: gang arena <list|status|create|settle|refund> [--id <arenaId>] [--token <loserToken>] [--sides "Red:RED,Blue:BLU"] [--testnet]')
   }
 
   const net = padNets('v3')[testnet ? 'testnet' : 'mainnet']
@@ -194,6 +285,84 @@ export async function runArena(sub, { opt, flag, out, fail, summarize }) {
   }
 
   const me = walletFor({ chainId: net.chainId }, opt('from'))
+  if (sub === 'create') {
+    const spec = parseArenaCreateSpec({
+      sidesRaw: opt('sides'),
+      grad: opt('grad') ?? '9',
+      durationMin: opt('duration') ?? '120',
+      agentWindowMin: opt('agent-window') ?? '5',
+      deserterBps: opt('deserter-bps') ?? '200',
+      taxBps: opt('tax-bps') ?? '200',
+      overtimeWindowMin: opt('overtime-window') ?? '5',
+      overtimeStepMin: opt('overtime-step') ?? '3',
+      maxOvertimes: opt('max-overtimes') ?? '3',
+      seedBnb: opt('seed') ?? '0',
+    })
+    if (spec.error) return fail(spec.error)
+
+    const [open, permissionless, , handlerAdmin, buybackFactory] = await read(pad, ARENA_ABI, 'arenaConfig')
+    if (!open) return fail('ArenaClosed: owner must call setArenaOpen(true, ...) on GangLaunchpad3 first')
+    if (!permissionless) {
+      const [curator, padOwner] = await Promise.all([
+        read(pad, ARENA_ABI, 'isArenaCurator', [me]),
+        read(pad, ARENA_ABI, 'owner').catch(() => zeroAddress),
+      ])
+      if (!curator && me.toLowerCase() !== String(padOwner).toLowerCase()) {
+        return fail('NotArenaCurator: this wallet is neither pad owner nor whitelisted via setArenaCurator')
+      }
+    }
+
+    const steps = []
+    const sides = spec.sides.map((s) => ({ ...s }))
+    const params = { ...spec.params, quote: getAddress(net.wbnb) }
+    const taxed = params.buyTaxBps > 0
+
+    if (taxed) {
+      if (handlerAdmin === zeroAddress || buybackFactory === zeroAddress) {
+        return fail('BadOverflowModule: owner must configure setArenaDeps(seedVault, handlerAdmin, buybackFactory) for taxed arenas')
+      }
+      const saltBase = opt('salt') || `arena-${Date.now()}`
+      for (let i = 0; i < sides.length; i++) {
+        const salt = keccak256(toHex(`${saltBase}:side:${i}`))
+        const predicted = await read(buybackFactory, BUYBACK_FACTORY_ABI, 'predict', [me, salt])
+        const code = await client.getCode({ address: predicted })
+        if (!code || code === '0x') {
+          const cloneData = encodeFunctionData({
+            abi: BUYBACK_FACTORY_ABI,
+            functionName: 'create',
+            args: [10_000, salt, me],
+          })
+          steps.push(step({ chainId: net.chainId }, { from: me, to: buybackFactory, data: cloneData }, {
+            action: `arena-clone-buyback-${i + 1}`,
+            factory: buybackFactory,
+            splitter: predicted,
+            side: sides[i].symbol,
+            buybackBps: 10_000,
+          }, flag('calldata'), summarize))
+        }
+        sides[i].overflowModule = getAddress(predicted)
+      }
+    } else {
+      const sim = await simulateArena(client, me, pad, 'createArena', [sides, params], params.seedAmount)
+      if (sim.failed) return out({ success: false, ...sim.failed, pad })
+    }
+
+    const createData = encodeFunctionData({ abi: ARENA_ABI, functionName: 'createArena', args: [sides, params] })
+    steps.push(step({ chainId: net.chainId }, { from: me, to: pad, data: createData, value: params.seedAmount }, {
+      action: 'arena-create',
+      pad,
+      sides: sides.map((s) => ({ name: s.name, symbol: s.symbol, captain: s.captain, overflowModule: s.overflowModule })),
+      gradBnb: formatUnits(params.gradBnb, 18),
+      durationMinutes: params.duration / 60,
+      agentWindowMinutes: params.agentWindowMinutes,
+      deserterFeeBps: params.deserterFeeBps,
+      taxBps: params.buyTaxBps,
+      seedBnb: spec.seedStr,
+    }, flag('calldata'), summarize))
+
+    return out(steps.length === 1 ? steps[0] : { success: true, action: 'arena-create', steps })
+  }
+
   if (sub === 'settle') {
     const idStr = opt('id')
     if (!idStr || !/^\d+$/.test(idStr) || Number(idStr) <= 0) return fail('--id <arenaId> is required')
