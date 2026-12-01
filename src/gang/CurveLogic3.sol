@@ -15,6 +15,7 @@ import {PadCommon} from "./PadCommon.sol";
 import {Pad3PromoteStore} from "./Pad3PromoteStore.sol";
 import {Pad3GradStore} from "./Pad3GradStore.sol";
 import {Pad3AgentWindowStore} from "./Pad3AgentWindowStore.sol";
+import {Pad3ArenaStore} from "./Pad3ArenaStore.sol";
 
 /// @title CurveLogic3 — GangLaunchpad 3.0's bonding-curve path: CurveLogic (2.0) with the entries 3.0's own
 ///        aggregator interface needs, the curve's math and rules unchanged
@@ -212,13 +213,61 @@ library CurveLogic3 {
         bool prepaid
     ) external returns (uint256 tokensOut) {
         IGangLaunchpad.Curve storage cv = _live(curves, token);
+        Pad3ArenaStore.beforeBuy(token);
         if (quoteIn == 0) revert IGangLaunchpad.ZeroAmount();
         _requireTrader(c, token, trader);
 
         BuyVars memory v = _prepBuy(c, cv, token, trader, quoteIn, locked);
         if (v.tokensOut < minTokensOut) revert IGangLaunchpad.Slippage();
 
-        tokensOut = _execBuy(c, cv, creatorFeeOf, d, token, trader, quoteIn, v, prepaid);
+        tokensOut = _execBuy(c, cv, curves, creatorFeeOf, d, token, trader, quoteIn, v, prepaid);
+    }
+
+    /// @dev Arena settlement loot injection (Pad3ArenaModule.settleArena only): buys winner curve tokens straight to
+    ///      `0xdead` using quote already held by the pad (`prepaid`), with no Agent gate and no wallet cap. Returns
+    ///      any unspent graduation overflow instead of sending it to `0xdead`, so Pad3ArenaModule can route it into
+    ///      the winner's TWAP-guarded GangBuybackSplitter.
+    function buyArenaLoot(
+        IGangLaunchpad.Config storage c,
+        mapping(address => IGangLaunchpad.Curve) storage curves,
+        mapping(address => uint256) storage creatorFeeOf,
+        IGangLaunchpad.Deps memory d,
+        address token,
+        uint256 quoteIn
+    ) external returns (uint256 tokensBurned, uint256 spentGross, uint256 overflow) {
+        IGangLaunchpad.Curve storage cv = _live(curves, token);
+        if (quoteIn == 0) return (0, 0, 0);
+
+        BuyVars memory v;
+        _applyFee(quoteIn, v);
+        v.gradAmt = cv.gradAmt;
+        uint256 remaining = v.gradAmt - cv.realQuote;
+        if (v.net > remaining) {
+            v.net = remaining;
+            _recomputeFee(quoteIn, v);
+            if (v.net > remaining) v.net = remaining;
+        }
+        v.tokensOut = _tokensOut(cv, v.net);
+        if (v.tokensOut == 0) return (0, 0, quoteIn);
+
+        spentGross = quoteIn - v.refundGross;
+        overflow = v.refundGross;
+
+        cv.realQuote += v.net.toUint128();
+        cv.sold += v.tokensOut.toUint128();
+
+        address dead = 0x000000000000000000000000000000000000dEaD;
+        address quoteAddr = cv.quote;
+        IERC20(token).safeTransfer(dead, v.tokensOut);
+        uint256 creatorFee = _syncShareAndFee(cv, creatorFeeOf, d, token, dead, quoteAddr, v.protocolFee);
+
+        emit IGangLaunchpad.Buy(token, dead, v.net, v.protocolFee, 0, v.tokensOut, cv.realQuote);
+        emit IGangLaunchpad3.TradeV1(
+            token, dead, true, spentGross, v.tokensOut, v.protocolFee, creatorFee, _price(cv), cv.realQuote, cv.sold
+        );
+
+        if (cv.realQuote >= v.gradAmt) _graduate(c, token, cv);
+        tokensBurned = v.tokensOut;
     }
 
     /// @dev The opening base: `tokens` for `vault` as the curve's first trade, paid with `paid` the pad already holds
@@ -245,7 +294,7 @@ library CurveLogic3 {
         v.tokensOut = tokens;
         // what the curve books buys at least `tokens` (the ceil in baseCost only rounds up)
         if (_tokensOut(cv, v.net) < tokens || v.net >= v.gradAmt) revert IGangBasePad.BaseBuyRefused();
-        _execBuy(c, cv, creatorFeeOf, d, token, vault, paid, v, true);
+        _execBuy(c, cv, curves, creatorFeeOf, d, token, vault, paid, v, true);
     }
 
     /// @dev What buying `tokens` as a fresh curve's first trade costs, the 1% fee included: the net the curve needs
@@ -303,6 +352,7 @@ library CurveLogic3 {
     function _execBuy(
         IGangLaunchpad.Config storage c,
         IGangLaunchpad.Curve storage cv,
+        mapping(address => IGangLaunchpad.Curve) storage curves,
         mapping(address => uint256) storage creatorFeeOf,
         IGangLaunchpad.Deps memory d,
         address token,
@@ -343,6 +393,8 @@ library CurveLogic3 {
         bool graduates = cv.realQuote >= v.gradAmt;
         // 冲毕业奖励 (SPEC-GRAD-REWARD §3): a no-op for a token without one (one read)
         Pad3GradStore.onBuy(c, token, trader, quoteIn - v.refundGross, v.tokensOut, graduates);
+        // AI Arena (SPEC-ARENA-BATTLE §3.2): a no-op for a non-arena token (one read)
+        Pad3ArenaStore.onBuy(curves, token, graduates);
         if (graduates) _graduate(c, token, cv);
         tokensOut = v.tokensOut;
     }
@@ -432,10 +484,15 @@ library CurveLogic3 {
         uint256 quoteOut = _quoteOut(cv, tokensIn);
         uint256 protocolFee = (quoteOut * PROTOCOL_FEE_BPS) / PadCommon.BPS;
         quoteToUser = quoteOut - protocolFee;
-        if (quoteToUser < minQuoteOut) revert IGangLaunchpad.Slippage();
 
         cv.realQuote -= quoteOut.toUint128();
         cv.sold -= tokensIn.toUint128();
+
+        // AI Arena (SPEC-ARENA-BATTLE §3.2): blocks sells on frozen/ended arenas; during active arena deducts
+        // deserterFeeBps into sideBonusPool[token] and updates live leader.
+        uint256 deserterFee = Pad3ArenaStore.onSell(curves, token, quoteToUser);
+        quoteToUser -= deserterFee;
+        if (quoteToUser < minQuoteOut) revert IGangLaunchpad.Slippage();
 
         if (pull == PULL_ROUTER) IGangPadToken(token).pullFor(trader, msg.sender, tokensIn);
         else if (pull == PULL_PAD) IERC20(token).safeTransferFrom(trader, address(this), tokensIn);
@@ -469,7 +526,9 @@ library CurveLogic3 {
         uint256 locked
     ) external view returns (uint256 tokensOut, uint256 spent, uint256 fee, uint256 refund) {
         IGangLaunchpad.Curve storage cv = curves[token];
-        if (cv.creator == address(0) || cv.graduated || quoteIn == 0) return (0, 0, 0, 0);
+        if (cv.creator == address(0) || cv.graduated || quoteIn == 0 || !Pad3ArenaStore.canTradeArena(token)) {
+            return (0, 0, 0, 0);
+        }
         // audit 3B I-1 / 3A I-3: 0 like GangPadRegistry / the gateway, not a panic (no real buy gets near it)
         if (quoteIn > type(uint256).max / PadCommon.BPS) return (0, 0, 0, 0);
         if (trader != address(0) && !canTrade(c, token, trader)) return (0, 0, 0, 0);
@@ -487,10 +546,16 @@ library CurveLogic3 {
         returns (uint256 funds, uint256 fee)
     {
         IGangLaunchpad.Curve storage cv = curves[token];
-        if (cv.creator == address(0) || cv.graduated || tokensIn == 0 || tokensIn > cv.sold) return (0, 0);
+        if (
+            cv.creator == address(0) || cv.graduated || tokensIn == 0 || tokensIn > cv.sold
+                || !Pad3ArenaStore.canTradeArena(token)
+        ) return (0, 0);
         uint256 quoteOut = _quoteOut(cv, tokensIn);
         fee = (quoteOut * PROTOCOL_FEE_BPS) / PadCommon.BPS;
         funds = quoteOut - fee;
+        uint256 deserterFee = Pad3ArenaStore.quoteSellFee(token, funds);
+        fee += deserterFee;
+        funds -= deserterFee;
     }
 
     // ---------------------------------------------------------------- views

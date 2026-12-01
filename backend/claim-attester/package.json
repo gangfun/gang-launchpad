@@ -1,0 +1,14 @@
+{
+  "name": "@gangfun/claim-attester",
+  "version": "0.1.0",
+  "description": "Verification attester, target aggregator, and dynamic SVG check card server for GangClaimModule (claim-burn-v1).",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "viem": "^2.57.7"
+  }
+}

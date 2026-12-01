@@ -406,3 +406,78 @@ td.r, th.r { text-align: right; }
 .sort-sel:focus { outline: 1px solid var(--yellow); }
 
 .tip { margin: 8px 0 0; font-size: 12px; }
+
+
+/* ---------- Claim-or-Burn bounty check ---------- */
+.claim-page { padding-bottom: 48px; }
+.claim-hero { padding-bottom: 20px; }
+.claim-lookup { display: flex; flex-wrap: wrap; gap: 8px; max-width: 780px; margin-top: 16px; }
+.claim-plats { display: inline-flex; border: 2px solid var(--line-2); background: var(--s1); }
+.claim-plats button { padding: 0 12px; height: 36px; font-size: 12px; color: var(--text-2); text-transform: uppercase; }
+.claim-plats button.on { background: var(--yellow); color: #080808; font-weight: 600; }
+.claim-lookup input { flex: 1; min-width: 240px; height: 40px; padding: 0 12px; border: 2px solid var(--line-2); background: var(--s1); }
+.claim-go, .btn-primary { height: 40px; padding: 0 16px; background: var(--yellow); color: #080808; font-weight: 600; text-transform: uppercase; font-size: 12px; letter-spacing: .06em; }
+.btn-primary:disabled, .btn-danger:disabled { opacity: .45; cursor: not-allowed; }
+.btn-ghost { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 14px; border: 2px solid var(--line-2); background: var(--s2); color: var(--text); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.btn-ghost:hover { border-color: var(--yellow); color: var(--yellow); }
+.btn-danger { height: 40px; padding: 0 16px; background: var(--red); color: #fff; font-weight: 600; text-transform: uppercase; font-size: 12px; }
+.full { width: 100%; }
+.link-btn { color: var(--yellow); font-size: 11px; text-transform: uppercase; }
+
+.check-card { border: 2px solid var(--yellow); background: var(--s1); box-shadow: 6px 6px 0 #000; margin-bottom: 20px; }
+.check-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; background: var(--s2); border-bottom: 2px dashed var(--line-2); }
+.check-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--yellow); font-size: 12px; letter-spacing: .1em; font-weight: 600; }
+.check-brand .sq { width: 8px; height: 8px; background: var(--yellow); }
+.check-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.badge { padding: 2px 8px; border: 1px solid var(--line-2); background: var(--s3); font-size: 11px; text-transform: uppercase; color: var(--text-2); }
+.badge.gold { background: var(--yellow); border-color: var(--yellow); color: #080808; font-weight: 600; }
+.badge.st-claimed, .badge.st-claim_requested { border-color: var(--green); color: var(--green); }
+.badge.st-burning { border-color: var(--red); color: var(--red); }
+.check-body { padding: 20px 18px; display: flex; flex-direction: column; gap: 18px; }
+.check-payee { font-size: 32px; line-height: 38px; color: var(--text); border-bottom: 1px solid var(--line-2); padding-bottom: 8px; word-break: break-all; }
+.check-amount-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; align-items: flex-end; }
+.check-amount { font-size: 48px; line-height: 52px; color: var(--yellow); }
+.check-usd { color: var(--green); font-size: 15px; margin-top: 4px; }
+.check-countdown { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 10px 14px; border: 1px solid var(--line-2); background: var(--s2); }
+.check-countdown b { font-size: 18px; color: var(--yellow); }
+.check-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.claim-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-bottom: 20px; }
+@media (max-width: 820px) { .claim-grid { grid-template-columns: 1fr; } .check-countdown { align-items: flex-start; } }
+.claim-flow { display: flex; flex-direction: column; gap: 12px; }
+.claim-flow .field { display: flex; flex-direction: column; gap: 6px; }
+.claim-flow .row { display: flex; gap: 8px; }
+.claim-flow input, .claim-flow select { flex: 1; height: 40px; padding: 0 10px; border: 2px solid var(--line-2); background: var(--bg); color: var(--text); font: inherit; }
+.proof-box { display: flex; gap: 8px; align-items: center; padding: 10px; border: 1px dashed var(--yellow); background: var(--bg); }
+.proof-box code { flex: 1; word-break: break-all; font-size: 12px; color: var(--yellow); }
+.proof-box button { padding: 4px 10px; border: 1px solid var(--line-2); background: var(--s2); font-size: 11px; text-transform: uppercase; }
+.msg-err { color: var(--red); font-size: 12px; }
+.msg-ok { color: var(--green); font-size: 12px; word-break: break-all; }
+
+
+/* ---------- Glasshouse Pre-Gate dual bar ---------- */
+.gh-bar-wrap { display: flex; height: 18px; width: 100%; border: 2px solid var(--line-2); background: var(--bg); overflow: hidden; }
+.gh-bar-agent { height: 100%; background: var(--yellow); transition: width .3s ease; }
+.gh-bar-human { height: 100%; background: var(--green); transition: width .3s ease; }
+.gh-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; align-items: center; }
+.gh-legend .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; }
+.gh-legend .dot.gold { background: var(--yellow); }
+.gh-legend .dot.green { background: var(--green); }
+
+/* ---------- Gang Arena Red vs Blue Battle ---------- */
+.arena-overtime { border-color: var(--red); box-shadow: 6px 6px 0 #000, 0 0 18px rgba(255, 77, 77, .35); }
+.arena-clash-bar { display: flex; height: 22px; width: 100%; border: 2px solid var(--line-2); background: var(--bg); overflow: hidden; }
+.arena-seg { height: 100%; transition: width .35s ease; }
+.arena-seg.seg-red { background: #ff4757; }
+.arena-seg.seg-blue { background: #3b82f6; }
+.arena-seg.seg-gold { background: var(--yellow); }
+.arena-seg.seg-green { background: var(--green); }
+.arena-sides-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.arena-side { border: 2px solid var(--line-2); background: var(--s2); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.arena-side.side-red { border-left: 5px solid #ff4757; }
+.arena-side.side-blue { border-left: 5px solid #3b82f6; }
+.arena-side.side-gold { border-left: 5px solid var(--yellow); }
+.arena-side.side-green { border-left: 5px solid var(--green); }
+.arena-side.winner { border-color: var(--yellow); }
+.arena-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.arena-score { font-size: 28px; line-height: 32px; color: var(--text); }

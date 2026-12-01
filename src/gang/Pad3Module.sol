@@ -28,6 +28,7 @@ import {GangBaseVault} from "./GangBaseVault.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IGangGradReward, IGangGradRewardBase} from "./interfaces/IGangGradReward.sol";
 import {Pad3GradStore, ICountdownCarry} from "./Pad3GradStore.sol";
+import {IGangArena} from "./interfaces/IGangArena.sol";
 
 /// @dev GangHandlerAdmin's record of which factory deployed a listed tax recipient.
 interface IHandlerAdminModules {
@@ -108,6 +109,9 @@ contract Pad3Module is
     ///         out for the 24 KB limit): the selectors `_isGrad` lists run there, delegatecalled. No immutables of its
     ///         own, so the deploy scripts compare its code with this build's as is.
     address public immutable gradModule;
+    /// @notice AI Arena / Token Battle Royale module (Pad3ArenaModule): the selectors `_isArena` lists run there,
+    ///         delegatecalled in the proxy's storage.
+    address public immutable arenaModule;
 
     constructor(
         address quoteRegistry_,
@@ -117,15 +121,17 @@ contract Pad3Module is
         address tokenDeployer_,
         address wbnb_,
         address flyModule_,
-        address gradModule_
+        address gradModule_,
+        address arenaModule_
     ) Ownable(address(0xdEaD)) {
         if (
             quoteRegistry_ == address(0) || dividendVault_ == address(0) || platformBucket_ == address(0)
                 || taxHandler_ == address(0) || tokenDeployer_ == address(0) || wbnb_ == address(0)
-                || flyModule_ == address(0) || gradModule_ == address(0)
+                || flyModule_ == address(0) || gradModule_ == address(0) || arenaModule_ == address(0)
         ) revert ZeroAddress();
         flyModule = flyModule_;
         gradModule = gradModule_;
+        arenaModule = arenaModule_;
         quoteRegistry = quoteRegistry_;
         dividendVault = dividendVault_;
         platformBucket = platformBucket_;
@@ -134,11 +140,23 @@ contract Pad3Module is
         wbnb = wbnb_;
     }
 
-    /// @notice Selectors not defined here: 冲毕业奖励's and the agent window's (Pad3GradModule's), else the 铸币飞轮
-    ///         mode's (Pad3FlyModule's).
+    /// @notice Selectors not defined here: 冲毕业奖励's and the agent window's (Pad3GradModule's), AI Arena's
+    ///         (Pad3ArenaModule's), else the 铸币飞轮 mode's (Pad3FlyModule's).
     fallback() external payable {
         if (_isGrad(msg.sig)) _delegate(gradModule);
+        if (_isArena(msg.sig)) _delegate(arenaModule);
         _toFly();
+    }
+
+    /// @dev Pad3ArenaModule's selectors (IGangArena).
+    function _isArena(bytes4 s) private pure returns (bool) {
+        return s == IGangArena.setArenaOpen.selector || s == IGangArena.setArenaCurator.selector
+            || s == IGangArena.setArenaDeps.selector || s == IGangArena.createArena.selector
+            || s == IGangArena.settleArena.selector || s == IGangArena.claimLoserRefund.selector
+            || s == IGangArena.getArena.selector || s == IGangArena.getArenaSides.selector
+            || s == IGangArena.arenaOfToken.selector || s == IGangArena.arenaCount.selector
+            || s == IGangArena.arenaConfig.selector || s == IGangArena.isArenaCurator.selector
+            || s == IGangArena.previewLoserRefund.selector || s == IGangArena.canSettleArena.selector;
     }
 
     /// @dev Pad3GradModule's selectors (the IGangGradReward functions not defined here, and the agent window's).
