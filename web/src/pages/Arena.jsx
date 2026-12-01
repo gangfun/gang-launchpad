@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { bnb, short } from '../api.js'
+import { api, bnb, short } from '../api.js'
 import { useT } from '../i18n.jsx'
 import Win from '../components/Win.jsx'
 
@@ -12,10 +12,12 @@ const TARGET_CHAIN_HEX = `0x${TARGET_CHAIN_ID.toString(16)}`
 const TARGET_CHAIN_NAME = TARGET_CHAIN_ID === 97 ? 'BSC Testnet (97)' : 'BNB Smart Chain (56)'
 
 const SEL_WBNB = '0x8d72647e'
+const SEL_OWNER = '0x8da5cb5b'
 const SEL_ARENA_COUNT = '0x74b06938'
 const SEL_GET_ARENA = '0x6da9bc5a'
 const SEL_GET_SIDES = '0x67262ea6'
 const SEL_CAN_SETTLE = '0x4e6e8cf9'
+const SEL_SCHEDULE_END = '0xe7ed810d'
 const SEL_SETTLE = '0x231b510e'
 const SEL_CLAIM_REFUND = '0x0dd65f84'
 const SEL_PREVIEW_REFUND = '0x3e3552dc'
@@ -79,12 +81,14 @@ async function ethCall(to, data) {
 }
 
 function formatCountdown(endAt, nowSec) {
-  if (!endAt) return '—'
+  if (!endAt) return 'RACE TO GRAD · NO TIMER'
   const rem = endAt - nowSec
   if (rem <= 0) return 'TIME UP'
-  const h = Math.floor(rem / 3600)
+  const d = Math.floor(rem / 86400)
+  const h = Math.floor((rem % 86400) / 3600)
   const m = Math.floor((rem % 3600) / 60)
   const s = rem % 60
+  if (d > 0) return `${d}d ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m`
   return h > 0
     ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
     : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
@@ -93,7 +97,7 @@ function formatCountdown(endAt, nowSec) {
 export default function Arena() {
   const { t } = useT()
   const navigate = useNavigate()
-  const { id: routeId } = useParams()
+  const { id: routeId, slug: routeSlug } = useParams()
   const [idInput, setIdInput] = useState(routeId || '')
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const [wallet, setWallet] = useState('')
@@ -110,7 +114,26 @@ export default function Arena() {
     if (routeId) setIdInput(routeId)
     setTxMsg('')
     setErrMsg('')
-  }, [routeId])
+  }, [routeId, routeSlug])
+
+  const campaignsQuery = useQuery({
+    queryKey: ['arena', 'campaigns'],
+    queryFn: async () => {
+      try {
+        const res = await api.arenaCampaigns()
+        return res?.items || []
+      } catch {
+        return []
+      }
+    },
+    refetchInterval: 20_000,
+  })
+  const campaigns = campaignsQuery.data || []
+  const activeCampaign = routeSlug
+    ? campaigns.find((c) => c.slug === routeSlug) || null
+    : (!routeId
+      ? (campaigns.find((c) => c.status === 'LIVE' && c.arenaId) || campaigns.find((c) => c.arenaId) || null)
+      : campaigns.find((c) => String(c.arenaId) === String(routeId)) || null)
 
   const countQuery = useQuery({
     queryKey: ['arena', 'count'],
@@ -125,21 +148,27 @@ export default function Arena() {
     refetchInterval: 15_000,
   })
 
-  const activeId = routeId && /^\d+$/.test(routeId) ? Number(routeId) : (countQuery.data || 0)
+  const activeId = routeId && /^\d+$/.test(routeId)
+    ? Number(routeId)
+    : routeSlug
+      ? (activeCampaign?.arenaId || 0)
+      : (activeCampaign?.arenaId || countQuery.data || 0)
 
   const fetchArena = useCallback(async () => {
     if (!activeId || activeId <= 0) return null
     const idArg = padUint(activeId)
-    const [aHex, sHex, settleHex, wbnbHex] = await Promise.all([
+    const [aHex, sHex, settleHex, wbnbHex, ownerHex] = await Promise.all([
       ethCall(PAD3, SEL_GET_ARENA + idArg),
       ethCall(PAD3, SEL_GET_SIDES + idArg),
       ethCall(PAD3, SEL_CAN_SETTLE + idArg),
       ethCall(PAD3, SEL_WBNB).catch(() => '0x'),
+      ethCall(PAD3, SEL_OWNER).catch(() => '0x'),
     ])
     const id = Number(wordBigInt(aHex, 0))
     if (id === 0) return null
     const quote = wordAddr(aHex, 14)
     const padWbnb = wordAddr(wbnbHex, 0).toLowerCase()
+    const padOwner = wordAddr(ownerHex, 0)
     const isWbnb = !isZeroAddr(padWbnb) && quote.toLowerCase() === padWbnb
     let quoteSymbol = 'BNB'
     let quoteDecimals = 18
@@ -168,6 +197,7 @@ export default function Arena() {
       overtimeWindow: Number(wordBigInt(aHex, 11)),
       overtimeStep: Number(wordBigInt(aHex, 12)),
       creator: wordAddr(aHex, 13),
+      padOwner,
       quote,
       quoteSymbol,
       quoteDecimals,
@@ -230,6 +260,7 @@ export default function Arena() {
   })
 
   const d = arenaQuery.data
+  const matchedCampaign = d && activeCampaign && String(activeCampaign.arenaId) === String(d.arena.id) ? activeCampaign : null
   const qDec = d?.arena?.quoteDecimals ?? 18
   const qSym = d?.arena?.quoteSymbol || 'BNB'
   const totalScore = d ? d.sides.reduce((acc, s) => acc + unitsToNum(s.score, qDec), 0) : 0
@@ -241,7 +272,15 @@ export default function Arena() {
   const potentialLootNum = leaderSide && d ? unitsToNum(leaderSide.score, qDec) * (d.arena.lootBps / 10_000) : 0
   const inOvertime = Boolean(d?.arena?.state === 'ACTIVE' && d.arena.overtimeUsed > 0)
   const canSettleNow = Boolean(
-    d?.arena?.canSettle || (d?.arena?.state === 'ACTIVE' && (d.arena.koTriggered || nowSec >= d.arena.endAt)),
+    d?.arena?.canSettle
+      || (d?.arena?.state === 'ACTIVE' && (d.arena.koTriggered || (d.arena.endAt > 0 && nowSec >= d.arena.endAt))),
+  )
+  const isOpenEnded = Boolean(d?.arena?.state === 'ACTIVE' && d.arena.endAt === 0 && !d.arena.koTriggered)
+  const walletLower = wallet ? wallet.toLowerCase() : ''
+  const isArenaOps = Boolean(
+    walletLower
+      && ((d?.arena?.creator && walletLower === d.arena.creator.toLowerCase())
+        || (d?.arena?.padOwner && !isZeroAddr(d.arena.padOwner) && walletLower === d.arena.padOwner.toLowerCase())),
   )
 
   const connectWallet = async () => {
@@ -312,17 +351,52 @@ export default function Arena() {
           <button type="button" className="btn-ghost" onClick={connectWallet}>
             {wallet ? short(wallet) : t('claim_connect_wallet')}
           </button>
+          <Link to="/arena/admin" className="btn-ghost">Ops Config →</Link>
         </form>
       </section>
+
+      {campaigns.length > 0 && (
+        <Win title="GANG WAR · ARENA CAMPAIGNS" right={<Link to="/arena/admin" className="link-btn">Ops Config →</Link>}>
+          <div className="arena-sides-grid">
+            {campaigns.map((c) => (
+              <div key={c.slug} className={`arena-side ${c.featured ? 'winner' : ''}`}>
+                <div className="arena-side-head">
+                  <b>{c.title}</b>
+                  <div className="check-badges">
+                    {c.featured && <span className="badge gold">FEATURED</span>}
+                    <span className={`badge ${c.status === 'LIVE' ? 'st-claimed' : ''}`}>{c.status}</span>
+                    {c.badge && <span className="badge">{c.badge}</span>}
+                  </div>
+                </div>
+                {c.subtitle && <div className="muted">{c.subtitle}</div>}
+                {c.bonusNote && <div className="check-usd">{c.bonusNote}</div>}
+                <div className="check-actions">
+                  <button
+                    type="button"
+                    className={activeCampaign?.slug === c.slug ? 'btn-primary' : 'btn-ghost'}
+                    onClick={() => navigate(c.arenaId ? `/arena/${c.arenaId}` : `/arena/c/${c.slug}`)}
+                  >
+                    {c.arenaId ? `Enter Arena #${c.arenaId} →` : 'View Campaign →'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Win>
+      )}
 
       {d ? (
         <section className={`check-card ${inOvertime ? 'arena-overtime' : ''}`}>
           <div className="check-top">
             <div className="check-brand">
               <span className="sq" />
-              <span>GANG ARENA #{d.arena.id} // {d.arena.sideCount}-WAY BATTLE ROYALE</span>
+              <span>
+                {matchedCampaign ? `${matchedCampaign.title.toUpperCase()} // ` : ''}
+                GANG ARENA #{d.arena.id} // {d.arena.sideCount}-WAY BATTLE ROYALE
+              </span>
             </div>
             <div className="check-badges">
+              {isOpenEnded && <span className="badge gold">OPEN-ENDED CAMPAIGN</span>}
               {d.arena.koTriggered && <span className="badge gold">⚡ EARLY KO</span>}
               {inOvertime && <span className="badge st-burning">🔥 OVERTIME {d.arena.overtimeUsed}/{d.arena.maxOvertimes}</span>}
               <span className="badge">{d.arena.state}</span>
@@ -331,6 +405,7 @@ export default function Arena() {
           </div>
 
           <div className="check-body">
+            {matchedCampaign?.rules && <div className="muted">{matchedCampaign.rules}</div>}
             <div className="check-amount-row">
               <div>
                 <span className="label">{t('ar_pot_lbl')}</span>
@@ -351,7 +426,7 @@ export default function Arena() {
                 )}
               </div>
               <div className="check-countdown">
-                <span className="label">{d.arena.state === 'SETTLED' ? 'STATUS' : t('ar_countdown')}</span>
+                <span className="label">{d.arena.state === 'SETTLED' ? 'STATUS' : isOpenEnded ? 'MODE' : t('ar_countdown')}</span>
                 <b className="num">
                   {d.arena.state === 'SETTLED'
                     ? 'SETTLED'
@@ -359,6 +434,34 @@ export default function Arena() {
                       ? 'KO · SETTLE NOW'
                       : formatCountdown(d.arena.endAt, nowSec)}
                 </b>
+                {isOpenEnded && isArenaOps && (
+                  <div className="check-actions">
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={busy}
+                      onClick={() => sendTx({
+                        to: PAD3,
+                        data: SEL_SCHEDULE_END + padUint(d.arena.id) + padUint(300),
+                        label: 'scheduleArenaEnd (5m sprint)',
+                      })}
+                    >
+                      Start 5m Final Sprint
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={busy}
+                      onClick={() => sendTx({
+                        to: PAD3,
+                        data: SEL_SCHEDULE_END + padUint(d.arena.id) + padUint(0),
+                        label: 'scheduleArenaEnd (close now)',
+                      })}
+                    >
+                      Close Now
+                    </button>
+                  </div>
+                )}
                 {canSettleNow && (
                   <button
                     type="button"
@@ -453,6 +556,40 @@ export default function Arena() {
 
             {errMsg && <div className="msg-err">{errMsg}</div>}
             {txMsg && <div className="msg-ok">{txMsg}</div>}
+          </div>
+        </section>
+      ) : routeSlug && activeCampaign && !activeCampaign.arenaId ? (
+        <section className="check-card">
+          <div className="check-top">
+            <div className="check-brand">
+              <span className="sq" />
+              <span>{activeCampaign.title.toUpperCase()} // CAMPAIGN PREVIEW</span>
+            </div>
+            <div className="check-badges">
+              {activeCampaign.featured && <span className="badge gold">FEATURED</span>}
+              <span className="badge">{activeCampaign.status}</span>
+              {activeCampaign.badge && <span className="badge">{activeCampaign.badge}</span>}
+            </div>
+          </div>
+          <div className="check-body">
+            {activeCampaign.subtitle && <div className="muted">{activeCampaign.subtitle}</div>}
+            {activeCampaign.bonusNote && <div className="check-usd">{activeCampaign.bonusNote}</div>}
+            {activeCampaign.rules && <div className="muted">{activeCampaign.rules}</div>}
+            {Array.isArray(activeCampaign.sides) && activeCampaign.sides.length > 0 && (
+              <div className="arena-sides-grid">
+                {activeCampaign.sides.map((s, idx) => (
+                  <div key={`${s.symbol}-${idx}`} className={`arena-side side-${s.color || SIDE_COLORS[idx % SIDE_COLORS.length]}`}>
+                    <div className="arena-side-head">
+                      <b>{s.name} ({s.symbol})</b>
+                      <span className="badge">UPCOMING</span>
+                    </div>
+                    {s.tagline && <div className="muted">{s.tagline}</div>}
+                    {s.captain && <div className="muted num">Captain: {short(s.captain)}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="muted">On-chain Arena ID not bound yet. Once ops launches this campaign, live battle stats will appear here automatically.</div>
           </div>
         </section>
       ) : (

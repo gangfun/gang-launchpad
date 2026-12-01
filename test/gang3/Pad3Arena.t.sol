@@ -500,6 +500,76 @@ contract Pad3ArenaTest is GangFixture {
         IGangArena(address(pad)).createArena{value: 3}(sides, badSeed);
     }
 
+    function test_open_ended_campaign_arena_no_timer_ops_close_and_ko() public {
+        IGangArena.ArenaSideInput[] memory sides = new IGangArena.ArenaSideInput[](2);
+        sides[0] = IGangArena.ArenaSideInput("Red Gang", "RGN", "", "", agentA, address(0));
+        sides[1] = IGangArena.ArenaSideInput("Blue Gang", "BGN", "", "", agentB, address(0));
+
+        // 1) Open-ended arena (duration == 0, no timer) stays live even 10 days later
+        IGangArena.ArenaParams memory openParams = _defaultParams(0, 1, false);
+        openParams.duration = 0;
+        vm.prank(curator);
+        (uint64 aid, address[] memory toks) = IGangArena(address(pad)).createArena(sides, openParams);
+        IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
+        assertEq(av0.endAt, 0);
+        assertFalse(IGangArena(address(pad)).canSettleArena(aid));
+
+        // Warp 10 days later -> still tradable, cannot settle yet!
+        vm.warp(block.timestamp + 10 days);
+        assertTrue(IGangAgentWindow(address(pad)).canTradeCurve(toks[0], humanA));
+        _buyCurve(humanA, toks[0], 1.5 ether);
+        _buyCurve(humanB, toks[1], 1.0 ether);
+        assertFalse(IGangArena(address(pad)).canSettleArena(aid));
+
+        // Non-curator cannot schedule end
+        vm.prank(humanA);
+        vm.expectRevert(IGangArena.NotArenaCurator.selector);
+        IGangArena(address(pad)).scheduleArenaEnd(aid, 0);
+
+        // Curator starts a 5-minute final sprint countdown -> Blue overtakes inside final sprint -> triggers overtime!
+        uint256 tClose = block.timestamp;
+        vm.prank(curator);
+        IGangArena(address(pad)).scheduleArenaEnd(aid, 5 minutes);
+        IGangArena.ArenaView memory av1 = IGangArena(address(pad)).getArena(aid);
+        assertEq(av1.endAt, uint40(tClose + 5 minutes));
+
+        // Cannot re-schedule once endAt is set
+        vm.prank(curator);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        IGangArena(address(pad)).scheduleArenaEnd(aid, 0);
+
+        vm.warp(tClose + 4 minutes);
+        _buyCurve(humanB, toks[1], 0.8 ether); // Blue overtakes Red -> OT 1/3 (+3m)!
+        IGangArena.ArenaView memory av2 = IGangArena(address(pad)).getArena(aid);
+        assertEq(av2.overtimeUsed, 1);
+        assertEq(av2.endAt, av1.endAt + 3 minutes);
+
+        vm.warp(av2.endAt);
+        assertTrue(IGangArena(address(pad)).canSettleArena(aid));
+        IGangArena(address(pad)).settleArena(aid);
+        assertEq(IGangArena(address(pad)).getArena(aid).winner, toks[1]);
+
+        // 2) Open-ended arena also supports immediate ops close (countdownSeconds == 0) AND 7-day timed gang war
+        vm.prank(curator);
+        (uint64 aid2, address[] memory toks2) = IGangArena(address(pad)).createArena(sides, openParams);
+        vm.warp(block.timestamp + 2 minutes);
+        _buyCurve(humanA, toks2[0], 1 ether);
+        vm.prank(curator);
+        IGangArena(address(pad)).scheduleArenaEnd(aid2, 0);
+        assertTrue(IGangArena(address(pad)).canSettleArena(aid2));
+        IGangArena(address(pad)).settleArena(aid2);
+        assertEq(IGangArena(address(pad)).getArena(aid2).winner, toks2[0]);
+
+        // 3) 7-day timed campaign works and cannot be shortened by scheduleArenaEnd
+        IGangArena.ArenaParams memory weekParams = _defaultParams(0, 5, false);
+        weekParams.duration = 7 days;
+        vm.prank(curator);
+        (uint64 aid3,) = IGangArena(address(pad)).createArena(sides, weekParams);
+        vm.prank(curator);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        IGangArena(address(pad)).scheduleArenaEnd(aid3, 0);
+    }
+
     function testFuzz_arena_solvency_conservation(uint96 buyRed, uint96 buyBlue) public {
         buyRed = uint96(bound(buyRed, 0.05 ether, 5.5 ether));
         buyBlue = uint96(bound(buyBlue, 0.05 ether, 5.5 ether));

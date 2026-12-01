@@ -17,7 +17,8 @@ library Pad3ArenaStore {
     uint8 internal constant MIN_SIDES = 2;
     uint8 internal constant MAX_SIDES = 4;
     uint32 internal constant MIN_DURATION = 30 minutes;
-    uint32 internal constant MAX_DURATION = 6 hours;
+    /// @dev Flexible campaign duration cap (0 = open-ended race to KO / ops manual close; up to 30 days timed).
+    uint32 internal constant MAX_DURATION = 30 days;
     uint32 internal constant MAX_OVERTIME_WINDOW = 15 minutes;
     uint32 internal constant MAX_OVERTIME_STEP = 10 minutes;
     uint8 internal constant MAX_OVERTIMES = 6;
@@ -96,7 +97,7 @@ library Pad3ArenaStore {
         if (aid == 0) return true;
         Arena storage a = l.arenaOfId[aid];
         if (a.state == STATE_ACTIVE) {
-            return a.winner == address(0) && block.timestamp < a.endAt;
+            return a.winner == address(0) && (a.endAt == 0 || block.timestamp < a.endAt);
         }
         if (a.state == STATE_SETTLED) {
             return a.winner == token;
@@ -132,9 +133,9 @@ library Pad3ArenaStore {
         address oldLeader = a.leader;
         (address best, uint256 bestScore) = computeLeader(curves, a);
         if (best != oldLeader && bestScore > 0) {
-            // Late lead change by a buyer pushing a challenger to #1 triggers overtime (bounded by maxOvertimes).
+            // Late lead change by a buyer pushing a challenger to #1 triggers overtime (only when an endAt is set).
             if (
-                oldLeader != address(0) && best == token && a.overtimeWindow > 0 && a.overtimeStep > 0
+                oldLeader != address(0) && best == token && a.endAt != 0 && a.overtimeWindow > 0 && a.overtimeStep > 0
                     && a.overtimeUsed < a.maxOvertimes && block.timestamp + a.overtimeWindow >= a.endAt
             ) {
                 a.endAt += a.overtimeStep;
@@ -161,7 +162,7 @@ library Pad3ArenaStore {
             if (a.winner != token) revert IGangArena.ArenaEnded();
             return 0;
         }
-        if (a.state != STATE_ACTIVE || a.winner != address(0) || block.timestamp >= a.endAt) {
+        if (a.state != STATE_ACTIVE || a.winner != address(0) || (a.endAt != 0 && block.timestamp >= a.endAt)) {
             revert IGangArena.ArenaEnded();
         }
         if (a.deserterFeeBps > 0 && netAfterProtocol > 0) {

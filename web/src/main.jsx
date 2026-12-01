@@ -14,6 +14,7 @@ import Docs from './pages/Docs.jsx'
 import Claim from './pages/Claim.jsx'
 import Glasshouse from './pages/Glasshouse.jsx'
 import Arena from './pages/Arena.jsx'
+import ArenaAdmin from './pages/ArenaAdmin.jsx'
 
 const qc = new QueryClient({ defaultOptions: { queries: { refetchInterval: 12_000, staleTime: 5_000, retry: 1 } } })
 createRoot(document.getElementById('root')).render(
@@ -25,6 +26,8 @@ createRoot(document.getElementById('root')).render(
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="/arena" element={<Arena />} />
+              <Route path="/arena/admin" element={<ArenaAdmin />} />
+              <Route path="/arena/c/:slug" element={<Arena />} />
               <Route path="/arena/:id" element={<Arena />} />
               <Route path="/glasshouse" element={<Glasshouse />} />
               <Route path="/glasshouse/:token" element={<Glasshouse />} />

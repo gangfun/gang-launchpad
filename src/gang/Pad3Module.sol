@@ -152,11 +152,12 @@ contract Pad3Module is
     function _isArena(bytes4 s) private pure returns (bool) {
         return s == IGangArena.setArenaOpen.selector || s == IGangArena.setArenaCurator.selector
             || s == IGangArena.setArenaDeps.selector || s == IGangArena.createArena.selector
-            || s == IGangArena.settleArena.selector || s == IGangArena.claimLoserRefund.selector
-            || s == IGangArena.getArena.selector || s == IGangArena.getArenaSides.selector
-            || s == IGangArena.arenaOfToken.selector || s == IGangArena.arenaCount.selector
-            || s == IGangArena.arenaConfig.selector || s == IGangArena.isArenaCurator.selector
-            || s == IGangArena.previewLoserRefund.selector || s == IGangArena.canSettleArena.selector;
+            || s == IGangArena.scheduleArenaEnd.selector || s == IGangArena.settleArena.selector
+            || s == IGangArena.claimLoserRefund.selector || s == IGangArena.getArena.selector
+            || s == IGangArena.getArenaSides.selector || s == IGangArena.arenaOfToken.selector
+            || s == IGangArena.arenaCount.selector || s == IGangArena.arenaConfig.selector
+            || s == IGangArena.isArenaCurator.selector || s == IGangArena.previewLoserRefund.selector
+            || s == IGangArena.canSettleArena.selector;
     }
 
     /// @dev Pad3GradModule's selectors (the IGangGradReward functions not defined here, and the agent window's).

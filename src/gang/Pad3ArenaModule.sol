@@ -124,9 +124,10 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
 
         uint256 n = sides.length;
         if (n < Pad3ArenaStore.MIN_SIDES || n > Pad3ArenaStore.MAX_SIDES) revert BadArenaParams();
-        if (params.duration < Pad3ArenaStore.MIN_DURATION || params.duration > Pad3ArenaStore.MAX_DURATION) {
-            revert BadArenaParams();
-        }
+        if (
+            params.duration != 0
+                && (params.duration < Pad3ArenaStore.MIN_DURATION || params.duration > Pad3ArenaStore.MAX_DURATION)
+        ) revert BadArenaParams();
         if (
             params.overtimeWindow > Pad3ArenaStore.MAX_OVERTIME_WINDOW
                 || params.overtimeStep > Pad3ArenaStore.MAX_OVERTIME_STEP
@@ -137,7 +138,7 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
             params.agentWindowMinutes != 0
                 && (params.agentWindowMinutes < Pad3AgentWindowStore.MIN_MINUTES
                     || params.agentWindowMinutes > Pad3AgentWindowStore.MAX_MINUTES
-                    || uint256(params.agentWindowMinutes) * 60 >= params.duration)
+                    || (params.duration != 0 && uint256(params.agentWindowMinutes) * 60 >= params.duration))
         ) revert BadArenaParams();
         if (params.seedAmount % n != 0) revert BadArenaParams();
 
@@ -156,7 +157,7 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         arenaId = ++l.nextArenaId;
         Pad3ArenaStore.Arena storage a = l.arenaOfId[arenaId];
         uint40 startAt = uint40(block.timestamp);
-        uint40 endAt = uint40(block.timestamp + params.duration);
+        uint40 endAt = params.duration == 0 ? 0 : uint40(block.timestamp + params.duration);
         a.state = Pad3ArenaStore.STATE_ACTIVE;
         a.sideCount = uint8(n);
         a.maxOvertimes = params.maxOvertimes;
@@ -237,13 +238,31 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         emit ArenaCreated(arenaId, msg.sender, quote, startAt, endAt, params.deserterFeeBps, params.seedAmount, tokens);
     }
 
+    // ---------------------------------------------------------------- ops close for open-ended arenas
+    /// @notice For an open-ended campaign arena (`endAt == 0`), the arena creator or pad owner can trigger closure
+    ///         immediately (`countdownSeconds == 0`) or start a final sprint countdown (up to `MAX_DURATION`).
+    ///         Cannot shorten a timed arena whose `endAt` is already fixed.
+    function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds) external {
+        Pad3ArenaStore.Arena storage a = Pad3ArenaStore.layout().arenaOfId[arenaId];
+        if (a.state == Pad3ArenaStore.STATE_NONE) revert ArenaNotFound();
+        if (a.state != Pad3ArenaStore.STATE_ACTIVE || a.winner != address(0) || a.endAt != 0) {
+            revert BadArenaParams();
+        }
+        if (msg.sender != owner() && msg.sender != a.creator) revert NotArenaCurator();
+        if (countdownSeconds > Pad3ArenaStore.MAX_DURATION) revert BadArenaParams();
+
+        uint40 endAt = uint40(block.timestamp + countdownSeconds);
+        a.endAt = endAt;
+        emit ArenaEndScheduled(arenaId, msg.sender, endAt);
+    }
+
     // ---------------------------------------------------------------- settle arena (permissionless)
     function settleArena(uint64 arenaId) external nonReentrant {
         Pad3ArenaStore.Layout storage l = Pad3ArenaStore.layout();
         Pad3ArenaStore.Arena storage a = l.arenaOfId[arenaId];
         if (a.state == Pad3ArenaStore.STATE_NONE) revert ArenaNotFound();
         if (a.state != Pad3ArenaStore.STATE_ACTIVE) revert ArenaNotSettleable();
-        if (a.winner == address(0) && block.timestamp < a.endAt) revert ArenaNotSettleable();
+        if (a.winner == address(0) && (a.endAt == 0 || block.timestamp < a.endAt)) revert ArenaNotSettleable();
 
         address winner = a.winner;
         if (winner == address(0)) {
@@ -470,7 +489,8 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
 
     function canSettleArena(uint64 arenaId) external view returns (bool) {
         Pad3ArenaStore.Arena storage a = Pad3ArenaStore.layout().arenaOfId[arenaId];
-        return a.state == Pad3ArenaStore.STATE_ACTIVE && (a.winner != address(0) || block.timestamp >= a.endAt);
+        return a.state == Pad3ArenaStore.STATE_ACTIVE
+            && (a.winner != address(0) || (a.endAt != 0 && block.timestamp >= a.endAt));
     }
 
     // ---------------------------------------------------------------- internal

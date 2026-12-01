@@ -7,7 +7,7 @@ import { walletFor } from './fair.js'
 import { revertOf as revertIn, step } from './steps.js'
 
 /**
- * `gang arena <list|status|create|settle|refund> [--id <n>] [--token <0x…>] [--sides "Red:RED,Blue:BLU"] [--testnet]`
+ * `gang arena <list|status|create|close|settle|refund> [--id <n>] [--token <0x…>] [--sides "Red:RED,Blue:BLU"] [--testnet]`
  * — Pad3ArenaModule (AI 斗兽场 / 代币大逃杀) on GangLaunchpad 3.0.
  */
 
@@ -32,6 +32,7 @@ export const ARENA_ABI = parseAbi([
   'function setArenaCurator(address curator, bool allowed)',
   'function setArenaDeps(address seedVault, address handlerAdmin, address buybackFactory)',
   'function createArena((string name, string symbol, string logoURI, string metaURI, address captain, address overflowModule)[] sides, (address quote, address refPool, uint256 gradBnb, uint32 duration, uint32 overtimeWindow, uint32 overtimeStep, uint8 maxOvertimes, uint16 deserterFeeBps, uint16 agentWindowMinutes, uint16 buyTaxBps, uint16 sellTaxBps, uint256 seedAmount) params) payable returns (uint64 arenaId, address[] tokens)',
+  'function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds)',
   'function settleArena(uint64 arenaId)',
   'function claimLoserRefund(address loserToken) returns (uint256 payout)',
   'function getArena(uint64 arenaId) view returns ((uint64 id, uint8 state, uint8 sideCount, uint8 overtimeUsed, uint8 maxOvertimes, bool koTriggered, uint16 deserterFeeBps, uint16 lootBps, uint16 refundBps, uint40 startAt, uint40 endAt, uint32 overtimeWindow, uint32 overtimeStep, address creator, address quote, address winner, address leader, uint40 leaderReachedAt))',
@@ -48,6 +49,7 @@ export const ARENA_ABI = parseAbi([
   'event ArenaCreated(uint64 indexed arenaId, address indexed creator, address indexed quote, uint40 startAt, uint40 endAt, uint16 deserterFeeBps, uint256 seedAmount, address[] tokens)',
   'event ArenaLeaderChanged(uint64 indexed arenaId, address indexed leader, uint256 score)',
   'event ArenaOvertime(uint64 indexed arenaId, address indexed challenger, uint8 overtimeUsed, uint40 newEndAt)',
+  'event ArenaEndScheduled(uint64 indexed arenaId, address indexed caller, uint40 endAt)',
   'event ArenaKO(uint64 indexed arenaId, address indexed winner, uint256 score)',
   'event DeserterFeeAccrued(uint64 indexed arenaId, address indexed token, uint256 fee, uint256 bonusPool)',
   'event ArenaSettled(uint64 indexed arenaId, address indexed winner, uint256 totalLoot, uint256 curveSpent, uint256 overflowToBuyback, uint256 totalRefund, uint256 totalEco)',
@@ -62,7 +64,7 @@ const GRAD_TIERS = new Set([6, 9, 12, 15])
 export function parseArenaCreateSpec({
   sidesRaw,
   grad = '9',
-  durationMin = '120',
+  durationMin = '0',
   agentWindowMin = '5',
   deserterBps = '200',
   taxBps = '200',
@@ -92,12 +94,12 @@ export function parseArenaCreateSpec({
     return { error: '--grad must be 6, 9, 12, or 15 (BNB)' }
   }
   const durMin = Number(durationMin)
-  if (!Number.isInteger(durMin) || durMin < 30 || durMin > 360) {
-    return { error: '--duration must be an integer between 30 and 360 (minutes)' }
+  if (!Number.isInteger(durMin) || (durMin !== 0 && (durMin < 30 || durMin > 43_200))) {
+    return { error: '--duration must be 0 (no timer / campaign mode) or 30 to 43200 minutes (up to 30 days)' }
   }
   const winMin = Number(agentWindowMin)
-  if (!Number.isInteger(winMin) || winMin < 0 || winMin > 1440 || (winMin > 0 && winMin >= durMin)) {
-    return { error: '--agent-window must be 0 or an integer strictly less than --duration (minutes)' }
+  if (!Number.isInteger(winMin) || winMin < 0 || winMin > 1440 || (durMin > 0 && winMin > 0 && winMin >= durMin)) {
+    return { error: '--agent-window must be 0 or an integer in 1..1440 (and < --duration when timed)' }
   }
   const deserter = Number(deserterBps)
   if (!Number.isInteger(deserter) || deserter < 0 || deserter > 500) {
@@ -158,8 +160,8 @@ export async function simulateArena(client, from, to, functionName, args, value 
 
 export async function runArena(sub, { opt, flag, out, fail, summarize }) {
   const testnet = flag('testnet')
-  if (!sub || !['list', 'status', 'create', 'settle', 'refund'].includes(sub)) {
-    return fail('usage: gang arena <list|status|create|settle|refund> [--id <arenaId>] [--token <loserToken>] [--sides "Red:RED,Blue:BLU"] [--testnet]')
+  if (!sub || !['list', 'status', 'create', 'close', 'settle', 'refund'].includes(sub)) {
+    return fail('usage: gang arena <list|status|create|close|settle|refund> [--id <arenaId>] [--token <loserToken>] [--sides "Red:RED,Blue:BLU"] [--testnet]')
   }
 
   const net = padNets('v3')[testnet ? 'testnet' : 'mainnet']
@@ -289,7 +291,7 @@ export async function runArena(sub, { opt, flag, out, fail, summarize }) {
     const spec = parseArenaCreateSpec({
       sidesRaw: opt('sides'),
       grad: opt('grad') ?? '9',
-      durationMin: opt('duration') ?? '120',
+      durationMin: opt('duration') ?? '0',
       agentWindowMin: opt('agent-window') ?? '5',
       deserterBps: opt('deserter-bps') ?? '200',
       taxBps: opt('tax-bps') ?? '200',
@@ -361,6 +363,27 @@ export async function runArena(sub, { opt, flag, out, fail, summarize }) {
     }, flag('calldata'), summarize))
 
     return out(steps.length === 1 ? steps[0] : { success: true, action: 'arena-create', steps })
+  }
+
+  if (sub === 'close') {
+    const idStr = opt('id')
+    if (!idStr || !/^\d+$/.test(idStr) || Number(idStr) <= 0) return fail('--id <arenaId> is required')
+    const cdRaw = opt('countdown')
+    if (cdRaw !== undefined && !/^\d+$/.test(String(cdRaw).trim())) {
+      return fail('--countdown must be a non-negative integer in seconds (0..2592000)')
+    }
+    const cdSec = cdRaw === undefined ? 0 : Number(cdRaw)
+    if (!Number.isInteger(cdSec) || cdSec < 0 || cdSec > 30 * 86_400) {
+      return fail('--countdown must be an integer between 0 and 2592000 seconds')
+    }
+    const aid = BigInt(idStr)
+    const sim = await simulateArena(client, me, pad, 'scheduleArenaEnd', [aid, cdSec])
+    if (sim.failed) return out({ success: false, ...sim.failed, pad, arenaId: Number(aid) })
+    const data = encodeFunctionData({ abi: ARENA_ABI, functionName: 'scheduleArenaEnd', args: [aid, cdSec] })
+    return out(step({ chainId: net.chainId }, { from: me, to: pad, data }, {
+      action: 'arena-close', pad, arenaId: Number(aid), countdownSeconds: cdSec,
+      note: cdSec === 0 ? 'Closes open-ended campaign arena immediately so settleArena can run.' : `Starts a ${cdSec}s final sprint countdown.`,
+    }, flag('calldata'), summarize))
   }
 
   if (sub === 'settle') {

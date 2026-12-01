@@ -2,12 +2,13 @@
 pragma solidity 0.8.28;
 
 /// @title IGangArena — GangLaunchpad 3.0's AI Arena / Token Battle Royale (Pad3ArenaModule)
-/// @notice 2–4 competing curve tokens battle over a fixed countdown (with anti-snipe overtime on late lead changes and
-///         a 2% deserter sell fee that stays in each side's bonus pool). At KO (first side to graduate) or countdown
-///         expiry, `settleArena` locks losers permanently, injects 60% of losers' quote (+ winner's bonus pool) into the
-///         winner via curve buy-and-burn to `0xdead` (with overflow routed to the winner's 100% buyback-burn splitter so
-///         outer-pool buys are TWAP-chunked and MEV-safe), locks 30% for permanent pro-rata loser refunds, and sends 10%
-///         to ecosystem buyback + next-arena seed vault.
+/// @notice 2–4 competing curve tokens battle either in open-ended campaign mode (`duration == 0`, ending on first
+///         graduation KO or when ops/creator calls `scheduleArenaEnd`) or over a flexible timed window up to 30 days
+///         (with anti-snipe overtime on late lead changes and a 2% deserter sell fee that stays in each side's bonus
+///         pool). At KO or countdown expiry, `settleArena` locks losers permanently, injects 60% of losers' quote (+
+///         winner's bonus pool) into the winner via curve buy-and-burn to `0xdead` (with overflow routed to the winner's
+///         100% buyback-burn splitter so outer-pool buys are TWAP-chunked and MEV-safe), locks 30% for permanent pro-rata
+///         loser refunds, and sends 10% to ecosystem buyback + next-arena seed vault.
 interface IGangArena {
     struct ArenaSideInput {
         string name;
@@ -83,6 +84,7 @@ interface IGangArena {
     );
     event ArenaLeaderChanged(uint64 indexed arenaId, address indexed leader, uint256 score);
     event ArenaOvertime(uint64 indexed arenaId, address indexed challenger, uint8 overtimeUsed, uint40 newEndAt);
+    event ArenaEndScheduled(uint64 indexed arenaId, address indexed caller, uint40 endAt);
     event ArenaKO(uint64 indexed arenaId, address indexed winner, uint256 score);
     event DeserterFeeAccrued(uint64 indexed arenaId, address indexed token, uint256 fee, uint256 bonusPool);
     event ArenaSettled(
@@ -117,6 +119,7 @@ interface IGangArena {
         payable
         returns (uint64 arenaId, address[] memory tokens);
 
+    function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds) external;
     function settleArena(uint64 arenaId) external;
     function claimLoserRefund(address loserToken) external returns (uint256 payout);
 

@@ -113,9 +113,33 @@ forge test --match-path "test/gang3/(GangLaunchpad3Layout|Pad3Upgrade|Pad3Arena|
 升级完成后，由 `GangLaunchpad3` Owner（测试网 deployer / 主网 Safe）执行 3 笔初始化配置：
 1. `setArenaDeps(seedVault, handlerAdmin, buybackFactory)`（其中 `seedVault` 不可为 `pad` 自身，`buybackFactory` 为 `buyback-burn-v4` 工厂）
 2. `setArenaCurator(officialCurator, true)`
-3. `setArenaOpen(true, false)`（一期开启策展人白名单模式，集中打透每日黄金档主赛）
+3. `setArenaOpen(true, false)`（一期开启策展人白名单模式，由运营按活动节奏灵活开赛）
 
-### 3.2 测试网端到端验收（30 分钟赛程）
+### 3.2 启动运营活动后台服务（`backend/arena-campaigns`）
+用于像帮派战争一样在后台灵活配置红蓝活动（预告、置顶、绑定链上 `arenaId`、收官归档），不绑定固定黄金档时间：
+```bash
+cd backend/arena-campaigns
+PORT=8788 \
+ARENA_ADMIN_TOKEN="$ARENA_ADMIN_TOKEN" \
+ARENA_CAMPAIGNS_DATA="/var/lib/gang/arena-campaigns.json" \
+node src/index.js
+```
+健康检查：`curl -s http://127.0.0.1:8788/health`
+
+运营日常操作流：
+1. 在 `/arena/admin`（输入 `ARENA_ADMIN_TOKEN`）新建活动并设为 `UPCOMING` 预热；
+2. 正式开战时用 CLI 创建不限时擂台（默认 `--duration 0`，也可指定 `30..43200` 分钟）：
+   ```bash
+   gang arena create --sides "DeepSeek Red:DSR,Claude Blue:CLB" --grad 9 --duration 0 --seed 0.2 --from "$CURATOR"
+   ```
+3. 将返回的 `arenaId` 填回 `/arena/admin` 并将活动状态切为 `LIVE`；
+4. 若某方先毕业自动 KO，直接结算；若需运营主动收官，在 `/arena` 页面点击 **Start 5m Final Sprint / Close Now** 或执行：
+   ```bash
+   gang arena close --id "$ARENA_ID" --countdown 300 --from "$CURATOR"  # 发起 5 分钟冲刺（支持加时）
+   gang arena close --id "$ARENA_ID" --countdown 0 --from "$CURATOR"    # 立即截止，随后调用 gang arena settle
+   ```
+
+### 3.3 测试网端到端验收（30 分钟赛程）
 ```bash
 # Phase 1: 克隆双边 100% GangBuybackSplitter + 开 1v1 擂台（30m 时长 / 1m Agent 窗 / 2% 逃兵税 / 0.04 BNB 种子）
 PHASE=1 GANG_PAD3="$TESTNET_PAD3" BUYBACK_FACTORY="$TESTNET_BB_FACTORY" \
@@ -142,6 +166,7 @@ PHASE=3 GANG_PAD3="$TESTNET_PAD3" ARENA_ID="$ARENA_ID" TRADER="$TRADER" \
 VITE_CHAIN_ID=56
 VITE_PAD3=0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29
 VITE_CLAIM_ATTESTER_URL=https://claim-api.gang.fun
+VITE_ARENA_API_URL=https://arena-api.gang.fun
 VITE_PREGATE_VAULT=<MAINNET_PREGATE_VAULT>
 ```
 

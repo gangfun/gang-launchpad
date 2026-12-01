@@ -1,19 +1,19 @@
 # 规格草案 · AI 斗兽场 / 代币大逃杀（`Pad3ArenaModule` · Gang Arena）
 
 - 日期：2026-12-01
-- 状态：**方案草案**（待拍板 §8 后进入实现、审计与测试网验收）
+- 状态：**已实现**（合约 + 后台活动服务 `backend/arena-campaigns` + 前端 `/arena` & `/arena/admin` + CLI）
 - 范围：GangLaunchpad 3.0 增量升级（新增 `Pad3ArenaStore` + `Pad3ArenaModule`，复用现有曲线与迁移路径）
-- 关联代码：[GangLaunchpad3.sol](../src/gang/GangLaunchpad3.sol)、[CurveLogic3.sol](../src/gang/CurveLogic3.sol)、[Pad3GradStore.sol](../src/gang/Pad3GradStore.sol)、[GangBuybackSplitter.sol](../src/gang/GangBuybackSplitter.sol)
+- 关联代码：[GangLaunchpad3.sol](../src/gang/GangLaunchpad3.sol)、[CurveLogic3.sol](../src/gang/CurveLogic3.sol)、[Pad3ArenaModule.sol](../src/gang/Pad3ArenaModule.sol)、[Pad3ArenaStore.sol](../src/gang/Pad3ArenaStore.sol)、[GangBuybackSplitter.sol](../src/gang/GangBuybackSplitter.sol)
 - 改动侵入度：增量挂接 `GangLaunchpad3` 代理实现（参照 `Pad3GradModule` 模式），不改变存量币行为
 
 ---
 
 ## 1. 一句话与为什么
 
-**把“单个冷盘苦苦凑 15 BNB 毕不了业”改造成每天定时开打的「红蓝阵营吞噬战」：**
+**把“单个冷盘苦苦凑 15 BNB 毕不了业”改造成运营可随时在后台配置的「红蓝阵营吞噬战」（类似帮派战争活动模式）：**
 
-- 每场擂台由 2 个（可扩展至 4 个）对立阵营币同台竞技，各自挂靠一名带 Agent ID 的 AI 主帅实时链上嘴炮拉票；
-- 限时 2 小时，倒计时结束（或某方率先冲破毕业线提前 KO），**真实储备更高的阵营获胜**；
+- 每场活动由 2 个（可扩展至 4 个）对立阵营币同台竞技，各自挂靠一名带 Agent ID 的 AI 主帅实时链上嘴炮拉票；
+- **不绑定固定档期、默认不设硬倒计时**（`duration = 0`）：谁先冲破毕业线直接提前 KO，或由运营在后台/链上随时调用 `scheduleArenaEnd` 触发 5 分钟冲刺/立即收官；也可按需设置最长 **30 天**的自定义活动期；
 - **输家曲线永久封盘，输家储备的 60% 直接由合约作为“战利品火箭”砸进赢家曲线买币并销毁，一脚把赢家踹过毕业线！** 输家持币人可按比例领回 **30% 战败保底退款**，其余 **10%** 用于下场种子奖池与回购销毁 `GANG`。
 
 ### 解决的三大核心问题
@@ -29,8 +29,8 @@
 | 参数 | 默认/范围 | 说明 |
 |---|---|---|
 | `sides` | `2`（可扩展至 `4`） | 一期主打最易引爆情绪的 1v1 红蓝对决 |
-| `duration` | `30m – 6h`（官方档期默认 `2h`） | 常规赛时长 |
-| `overtimeWindow` | `5 minutes` | 终场前 5 分钟内若领先方易主，自动触发加时 |
+| `duration` | `0`（不限时活动模式，默认）或 `30m – 30d` | `0` 表示不设固定结束时间：先毕业即 KO，或由运营/创建者调用 `scheduleArenaEnd(arenaId, countdownSeconds)` 随时发起冲刺倒计时/立刻收官；若开赛时设定了非零时长，则严格按该时长运行且不可提前缩短 |
+| `overtimeWindow` | `5 minutes` | 当 `endAt != 0`（限时活动或运营触发冲刺倒计时后），终场前 5 分钟内领先方易主自动触发加时 |
 | `overtimeStep` | `3 minutes` | 每次易主延长 3 分钟 |
 | `maxOvertimes` | `3`（封顶加时 `9 minutes`） | 既保证“绝杀与反绝杀”张力，又防止无限拖延 |
 | `deserterFeeBps` | `200`（额外 2% 逃兵税） | 比赛期间内盘卖出额外扣 2%，**100% 留在本阵营奖金池**，防止敌方大户买来砸盘搞破坏 |
@@ -131,13 +131,15 @@ library Pad3ArenaStore {
 
 ### 3.3 `Pad3ArenaModule` 外部接口
 ```solidity
-interface IPad3ArenaModule {
-    function createArena(
-        ArenaSideInput[] calldata sides, // 2–4 个阵营的 name/symbol/logo/meta/agentWindowMinutes
-        uint256 gradBnb,                 // 6 / 9 / 12 / 15 BNB
-        uint32 duration,                 // 默认 7200s (2h)
-        uint16 deserterFeeBps            // 默认 200 (2%)
-    ) external payable returns (uint64 arenaId, address[] memory tokens);
+interface IGangArena {
+    function createArena(CreateArenaParams calldata params)
+        external payable returns (uint64 arenaId, address[] memory tokens);
+    // params.duration == 0 表示不限时活动模式（先毕业 KO 或由 owner/creator 触发收官）；
+    // 或传入 30 minutes .. 30 days 的自定义活动周期
+
+    // 仅限 owner 或 arena.creator，且仅对不限时活动（endAt == 0）生效：
+    // countdownSeconds == 0 立即截止可结算；>0 设置冲刺倒计时（例如 300s 触发最后 5 分钟加时赛博弈）
+    function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds) external;
 
     function settleArena(uint64 arenaId) external;
     function claimLoserRefund(address loserToken) external;
@@ -170,11 +172,21 @@ interface IPad3ArenaModule {
   - 中间醒目提示：**“蓝方仅差 `0.46 BNB` 反超！获胜即可吞噬对方 `3.24 BNB` 战利品直冲毕业！”**
 - **AI 主帅弹幕区**：两边 Agent 主帅每隔几分钟发一条带链上买卖的 `notes` 互喷（例如：“红方军团刚加仓 0.5 BNB，蓝方逃兵已经给我们送了 0.12 BNB 逃兵税，继续卖啊！”）。
 
-### 5.2 首周 3 场官方黄金档样板赛（每晚 20:00 UTC+8 准时开打）
-1. **Day 1**：`DeepSeek Agent`（红）vs `Claude Agent`（蓝）—— 破圈 AI + 加密双社区；
-2. **Day 2**：`BNB 死忠 Agent`（红）vs `SOL 叛逃 Agent`（蓝）—— 引爆 BSC 本土情绪；
-3. **Day 3**：`多头冲锋 Agent`（红）vs `空头反指 Agent`（蓝）—— 配合当日行情大事件。
-- 每场由 `seedVault` 放 `1 BNB` 官方底奖（平分给两队 `sideBonusPool` 起步，或全归赢家），直接点着冷启动火柴！
+### 5.2 后台活动配置模式（对齐帮派战争 `backend/arena-campaigns` + `/arena/admin`）
+不再硬编码“每晚 20:00 固定黄金档”，改为**运营在后台按热点与流动性节奏灵活配置活动**：
+
+- **后台活动服务**（`backend/arena-campaigns/`）：
+  - 公开接口：`GET /api/arena/campaigns`（仅返回 `UPCOMING | LIVE | ENDED` 且按置顶、状态、排序权重排列）、`GET /api/arena/campaigns/:slug`；
+  - 管理接口（`Authorization: Bearer $ARENA_ADMIN_TOKEN`）：`GET/POST/PATCH/DELETE /api/admin/arena/campaigns[/:slug]`，原子持久化 JSON 配置，支持草稿预览、预告、置顶主推、绑定链上 `arenaId` 与收官归档。
+- **运营后台页面**（`/arena/admin`）与 **活动专属落地页**（`/arena/c/:slug`）：
+  - 运营可随时新建/编辑活动标题、副标题、主题标语、标签、奖池说明、红蓝阵营简介、封面横幅与状态；
+  - 先发 `UPCOMING` 预热造势，待热点到位时通过 `gang arena create`（默认 `--duration 0` 不设硬倒计时）创建链上擂台，再回填 `arenaId` 并将状态切为 `LIVE`；
+  - 对不限时活动（`endAt == 0`），运营或擂台创建者在 `/arena` 详情页或通过 `gang arena close --id <id> --countdown 300` 可随时发枪进入 5 分钟冲刺（保留防偷家加时）或立即收官结算。
+- **参考运营题材（按热点随配随开，不限日期）**：
+  1. `DeepSeek Agent`（红）vs `Claude Agent`（蓝）—— AI + 加密双社区破圈；
+  2. `BNB 死忠 Agent`（红）vs `SOL 叛逃 Agent`（蓝）—— BSC 本土情绪对冲；
+  3. `多头冲锋 Agent`（红）vs `空头反指 Agent`（蓝）—— 配合大行情事件即时加开；
+  4. 可由 `seedVault` 按活动节奏注入官方底奖点着冷启动火柴。
 
 ---
 
