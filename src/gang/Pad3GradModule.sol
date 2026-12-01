@@ -9,6 +9,7 @@ import {IGangLaunchpad} from "./interfaces/IGangLaunchpad.sol";
 import {IGangGradReward, IGangGradRewardBase} from "./interfaces/IGangGradReward.sol";
 import {Pad3GradStore} from "./Pad3GradStore.sol";
 import {Pad3AgentWindowStore} from "./Pad3AgentWindowStore.sol";
+import {Pad3ArenaStore} from "./Pad3ArenaStore.sol";
 import {IGangAgentWindow} from "./interfaces/IGangAgentWindow.sol";
 import {CurveLogic3} from "./CurveLogic3.sol";
 import {Pad3VaultStore} from "./Pad3VaultStore.sol";
@@ -98,6 +99,7 @@ contract Pad3GradModule is IGangLaunchpad, IGangGradRewardBase, IGangAgentWindow
     /// @dev A token's own vault never trades it on the curve (the pad's `_checkCurveTrader`): false for it, so the
     ///      registry doesn't quote it (audit B L-1).
     function canTradeCurve(address token, address account) external view returns (bool) {
+        if (!Pad3ArenaStore.canTradeArena(token)) return false;
         if (account != address(0) && account == Pad3VaultStore.layout().vaultOf[token]) return false;
         if (account == address(0)) return !_config.agentGateEnabled || Pad3AgentWindowStore.isOpen(token);
         return CurveLogic3.canTrade(_config, token, account);

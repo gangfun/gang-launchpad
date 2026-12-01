@@ -5,6 +5,7 @@ import {GangLaunchpad3} from "../src/gang/GangLaunchpad3.sol";
 import {Pad3Module} from "../src/gang/Pad3Module.sol";
 import {Pad3FlyModule} from "../src/gang/Pad3FlyModule.sol";
 import {Pad3GradModule} from "../src/gang/Pad3GradModule.sol";
+import {Pad3ArenaModule} from "../src/gang/Pad3ArenaModule.sol";
 
 /// @title Pad3Impl — how this build's GangLaunchpad 3.0 implementation is made: the 铸币飞轮 module first (three of the
 ///        pad's dependencies plus its own three: tax handler, token deployer, vault core), then Pad3Module over it (the pad's six
@@ -72,16 +73,37 @@ library Pad3Impl {
         );
     }
 
-    /// @dev Pad3Module over an existing 铸币飞轮 module and a new 冲毕业奖励 module (Pad3GradModule: no immutables).
-    function moduleWith(Deps memory d, address fly) internal returns (address) {
-        return moduleWith(d, fly, address(new Pad3GradModule()));
+    function arenaModule(Deps memory d) internal returns (address) {
+        return address(
+            new Pad3ArenaModule(
+                d.quoteRegistry, d.dividendVault, d.platformBucket, d.taxHandler, d.tokenDeployer, d.wbnb
+            )
+        );
     }
 
-    /// @dev Pad3Module over existing 铸币飞轮 and 冲毕业奖励 modules (the deploy script's reference for a module).
+    /// @dev Pad3Module over an existing 铸币飞轮 module and fresh 冲毕业奖励 + AI Arena modules.
+    function moduleWith(Deps memory d, address fly) internal returns (address) {
+        return moduleWith(d, fly, address(new Pad3GradModule()), arenaModule(d));
+    }
+
+    /// @dev Pad3Module over existing 铸币飞轮 and 冲毕业奖励 modules and a fresh AI Arena module.
     function moduleWith(Deps memory d, address fly, address grad) internal returns (address) {
+        return moduleWith(d, fly, grad, arenaModule(d));
+    }
+
+    /// @dev Pad3Module over existing 铸币飞轮, 冲毕业奖励, and AI Arena modules (the deploy script's reference).
+    function moduleWith(Deps memory d, address fly, address grad, address arena) internal returns (address) {
         return address(
             new Pad3Module(
-                d.quoteRegistry, d.dividendVault, d.platformBucket, d.taxHandler, d.tokenDeployer, d.wbnb, fly, grad
+                d.quoteRegistry,
+                d.dividendVault,
+                d.platformBucket,
+                d.taxHandler,
+                d.tokenDeployer,
+                d.wbnb,
+                fly,
+                grad,
+                arena
             )
         );
     }

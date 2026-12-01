@@ -18,6 +18,7 @@ import {Pad3CodeCheck as CC} from "./Pad3CodeCheck.sol";
 import {Pad3Impl} from "./Pad3Impl.sol";
 import {Pad3Module} from "../src/gang/Pad3Module.sol";
 import {Pad3GradModule} from "../src/gang/Pad3GradModule.sol";
+import {Pad3ArenaModule} from "../src/gang/Pad3ArenaModule.sol";
 import {Pad3FlyModule} from "../src/gang/Pad3FlyModule.sol";
 import {FlywheelTaxHandler} from "../src/flywheel/FlywheelTaxHandler.sol";
 import {MintTokenDeployer} from "../src/flywheel/MintTokenDeployer.sol";
@@ -146,7 +147,7 @@ contract DeployGangLaunchpad3 is DeployGangLaunchpad2 {
         FlywheelTaxHandler fly = new FlywheelTaxHandler(c.owner, s.vault, s.bucket, c.dexRouter);
         // the vault core needs the proxy's address: five creates on (the core, the 铸币飞轮 module, the 冲毕业奖励
         // module, the module, the implementation)
-        address proxy = vm.computeCreateAddress(c.deployer, vm.getNonce(c.deployer) + 5);
+        address proxy = vm.computeCreateAddress(c.deployer, vm.getNonce(c.deployer) + 6);
         address core = address(new Pad3FlyVaultCore(s.vault, proxy));
         // the modules, then the implementation over them (Pad3Impl: the one way they are made)
         address impl = Pad3Impl.deploy(
@@ -314,6 +315,14 @@ contract DeployGangLaunchpad3 is DeployGangLaunchpad2 {
         if (grad.code.length == 0 || !R.sameCode(grad.code, type(Pad3GradModule).runtimeCode)) {
             revert WiringCheck("pad grad module code");
         }
+        // the AI Arena module Pad3Module's fallback delegates its selectors to: this build's, same pad dependencies
+        address arena = Pad3Module(payable(m)).arenaModule();
+        if (arena.code.length == 0 || !R.sameCode(arena.code, _refArenaModule(cur).code)) {
+            revert WiringCheck("pad arena module code");
+        }
+        if (Pad3ArenaModule(arena).TOKEN_VERSION() != cur.TOKEN_VERSION()) {
+            revert WiringCheck("arena module TOKEN_VERSION");
+        }
         _codeChecked = impl;
     }
 
@@ -386,6 +395,9 @@ contract DeployGangLaunchpad3 is DeployGangLaunchpad2 {
         (fly[0], fly[1]) = ("FlywheelLogic", "FlywheelPostLogic");
         links.check("Pad3FlyModule.sol/Pad3FlyModule.json", "flywheel", fly);
         links.check("Pad3GradModule.sol/Pad3GradModule.json", "gang", new string[](0));
+        string[] memory arena = new string[](1);
+        arena[0] = "CurveLogic3";
+        links.check("Pad3ArenaModule.sol/Pad3ArenaModule.json", "gang", arena);
     }
 
     /// @dev This build's implementation with `cur`'s dependencies, deployed in the simulation only (every caller runs
@@ -396,12 +408,15 @@ contract DeployGangLaunchpad3 is DeployGangLaunchpad2 {
         return Pad3Impl.implWith(Pad3Impl.depsOf(cur), cur.module());
     }
 
-    /// @dev This build's Pad3Module with `cur`'s dependencies over `cur`'s own 铸币飞轮 and 冲毕业奖励 modules (their
-    ///      addresses are immutables of the module; they are compared with `_refFlyModule` / Pad3GradModule's code), in the simulation only. A later
-    ///      version deploys its own module here.
+    /// @dev This build's Pad3Module with `cur`'s dependencies over `cur`'s own 铸币飞轮, 冲毕业奖励, and AI Arena
+    ///      modules, in the simulation only.
     function _refModule(GangLaunchpad3 cur) internal virtual returns (address) {
         Pad3Module m = Pad3Module(payable(cur.module()));
-        return Pad3Impl.moduleWith(Pad3Impl.depsOf(cur), m.flyModule(), m.gradModule());
+        return Pad3Impl.moduleWith(Pad3Impl.depsOf(cur), m.flyModule(), m.gradModule(), m.arenaModule());
+    }
+
+    function _refArenaModule(GangLaunchpad3 cur) internal virtual returns (address) {
+        return Pad3Impl.arenaModule(Pad3Impl.depsOf(cur));
     }
 
     /// @dev This build's 铸币飞轮 module with `cur`'s four shared dependencies and its own module's two, in the

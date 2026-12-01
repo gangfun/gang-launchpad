@@ -12,6 +12,9 @@ export default function Layout() {
         <NavLink to="/" className="logo"><Logo /></NavLink>
         <nav className="nav">
           <NavLink to="/" end>{t('nav_markets')}</NavLink>
+          <NavLink to="/arena">{t('nav_arena')}</NavLink>
+          <NavLink to="/glasshouse">{t('nav_glasshouse')}</NavLink>
+          <NavLink to="/claim">{t('nav_claim')}</NavLink>
           <NavLink to="/docs">{t('nav_guide')}</NavLink>
           <a href="https://github.com/gangfun/gang-launchpad" target="_blank" rel="noreferrer">{t('nav_github')}</a>
         </nav>
