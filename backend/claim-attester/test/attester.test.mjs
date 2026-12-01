@@ -199,7 +199,23 @@ test('verifyPublicProof blocks SSRF, PR commit SHAs, and Binance Square @mention
   )
   assert.equal(xRes.verifiedAuthor, 'alice_ai')
 
-  // 6. Binance Square: stranger mentioning @bnb_creator in body MUST be rejected!
+  // 6. Binance Square: fails cleanly if BINANCE_SQUARE_DETAIL_API is unconfigured; rejects @mention spoofing when configured
+  await assert.rejects(
+    () =>
+      verifyPublicProof(
+        {
+          platform: 'square',
+          target: 'bnb_creator',
+          proofUrl: 'https://www.binance.com/en/square/post/123456789012',
+          moduleAddress: MODULE_ADDR,
+          claimant: CLAIMANT_ADDR,
+          nonce: 0,
+        },
+        { fetchImpl: async () => new Response('{}', { status: 200 }), squareDetailApi: '' },
+      ),
+    /BINANCE_SQUARE_DETAIL_API/,
+  )
+
   await assert.rejects(
     () =>
       verifyPublicProof(
@@ -212,6 +228,7 @@ test('verifyPublicProof blocks SSRF, PR commit SHAs, and Binance Square @mention
           nonce: 0,
         },
         {
+          squareDetailApi: 'https://square-reader.example/post/{postId}',
           fetchImpl: async () =>
             new Response(
               JSON.stringify({
@@ -228,7 +245,7 @@ test('verifyPublicProof blocks SSRF, PR commit SHAs, and Binance Square @mention
     /structured author does not match/,
   )
 
-  // 7. Binance Square: real structured author accepted
+  // 7. Binance Square: real structured author accepted when reader endpoint is configured
   const sqRes = await verifyPublicProof(
     {
       platform: 'square',
@@ -239,8 +256,10 @@ test('verifyPublicProof blocks SSRF, PR commit SHAs, and Binance Square @mention
       nonce: 0,
     },
     {
-      fetchImpl: async () =>
-        new Response(
+      squareDetailApi: 'https://square-reader.example/post/{postId}',
+      fetchImpl: async (u) => {
+        assert.equal(u, 'https://square-reader.example/post/123456789012')
+        return new Response(
           JSON.stringify({
             data: {
               author: { username: 'BNB_Creator' },
@@ -248,7 +267,8 @@ test('verifyPublicProof blocks SSRF, PR commit SHAs, and Binance Square @mention
             },
           }),
           { status: 200 },
-        ),
+        )
+      },
     },
   )
   assert.equal(sqRes.verifiedAuthor, 'bnb_creator')

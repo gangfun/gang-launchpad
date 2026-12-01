@@ -49,9 +49,7 @@ node src/index.js
 ```
 健康检查：`curl -s http://127.0.0.1:8787/health`
 
-> **主网开放币安广场前核对项**：找一条公开币安广场帖子 ID，执行
-> `curl -s "https://www.binance.com/bapi/composite/v1/public/pgc/openApi/content/detail?id=<postId>"`
-> 确认 `author.username` / `author.squareUid` / `body` 字段名与 `backend/claim-attester/src/verify.js` 一致；若未核对完成，一期可先主打 X + GitHub。
+> **币安广场验证说明（已实测确认）**：币安广场官方 OpenAPI（`/bapi/composite/v1/public/pgc/openApi/content/add`）仅开放**发帖**，不提供公开免登的 `content/detail` 读取接口（实测返回 `404`）。因此一期自动核验直接主打 **X (`publish.twitter.com/oembed`) + GitHub (`api.github.com`)**；后续若接入币安合作方或内部结构化读接口，只需配置环境变量 `BINANCE_SQUARE_DETAIL_API=https://.../post/{postId}` 即可无改动启用币安广场自动认领。
 
 ### 1.3 测试网端到端验收
 ```bash
@@ -175,7 +173,21 @@ VITE_PREGATE_VAULT=<MAINNET_PREGATE_VAULT>
 - `GANG_CLAIM_FACTORY` / `GANG_TESTNET_CLAIM_FACTORY`
 - `GANG_PREGATE_VAULT` / `GANG_TESTNET_PREGATE_VAULT`
 
-### Keeper 巡检清单
-- `GangClaimModule`：原生实现 `previewWork()` / `work()`，现有 keeper 列表加入工厂新克隆模块即可自动完成毕业同步、到期自动付款、逾期转销毁及 TWAP 分块回购。
-- `GangPreGateVault`：keeper 监听 `openAt`，在 `[openAt, openAt + 30s)` 内以 `pad.tryBuy` 报价减 1% 作为 `minTokensOut` 调用 `execute(token, minTokensOut)`。
-- `Pad3ArenaModule`：keeper 轮询 `canSettleArena(arenaId)`，在倒计时归零或提前 KO 时立即触发 `settleArena(arenaId)`。
+### Keeper 巡检服务（`backend/keeper`）
+默认 dry-run；传 `--broadcast` 或 `KEEPER_BROADCAST=true`（搭配无管理员权限的低余额 Gas 钱包 `KEEPER_PRIVATE_KEY`）开启自动上链：
+```bash
+cd backend/keeper
+npm ci
+CHAIN_ID=56 \
+RPC_URL="$BSC_MAINNET_RPC" \
+PAD3=0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29 \
+PREGATE_VAULT="$MAINNET_PREGATE_VAULT" \
+CLAIM_FACTORY="$MAINNET_CLAIM_FACTORY" \
+KEEPER_BROADCAST=true \
+KEEPER_PRIVATE_KEY="$KEEPER_PRIVATE_KEY" \
+node src/index.js
+```
+覆盖三类自动任务：
+- `GangClaimModule`：自动读取 `CLAIM_FACTORY.modules()`，调用 `previewWork()` 并在 `due == true` 时执行 `work(minOut)`（毕业同步、到期自动付款、逾期转销毁及 TWAP 分块回购）。
+- `GangPreGateVault`：扫描近期 `allTokens`（及 `PREGATE_TOKENS`），对 `canExecute(token)` 以 `pad.tryBuy` 报价减 `PREGATE_SLIPPAGE_BPS`（默认 1%）调用 `execute(token, minTokensOut)`；对 `needsRefundFlip(token)` 自动翻转至 `REFUND_ONLY`。
+- `Pad3ArenaModule`：扫描近期 `arenaCount()`，对 `canSettleArena(arenaId)` 为真的擂台立即调用 `settleArena(arenaId)`。

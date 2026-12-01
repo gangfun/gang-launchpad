@@ -3,17 +3,24 @@ import { Link } from 'react-router-dom'
 import { api } from '../api.js'
 import Win from '../components/Win.jsx'
 
+const SIDE_COLORS = ['red', 'blue', 'gold', 'green']
+
 const EMPTY_FORM = {
   slug: '',
   title: '',
   subtitle: '',
   badge: '',
   bonusNote: '',
+  bannerUrl: '',
   rules: '',
   status: 'DRAFT',
   featured: false,
   sortOrder: 100,
   arenaId: '',
+  sides: [
+    { name: '', symbol: '', color: 'red', tagline: '', captain: '' },
+    { name: '', symbol: '', color: 'blue', tagline: '', captain: '' },
+  ],
 }
 
 export default function ArenaAdmin() {
@@ -48,10 +55,20 @@ export default function ArenaAdmin() {
     setMsg('')
     setBusy(true)
     try {
+      const cleanedSides = (form.sides || [])
+        .map((s) => ({
+          name: String(s.name || '').trim(),
+          symbol: String(s.symbol || '').trim(),
+          color: s.color || 'red',
+          tagline: String(s.tagline || '').trim(),
+          captain: String(s.captain || '').trim(),
+        }))
+        .filter((s) => s.name || s.symbol || s.tagline || s.captain)
       const payload = {
         ...form,
         sortOrder: form.sortOrder === '' ? 100 : Number(form.sortOrder),
         arenaId: form.arenaId === '' ? null : Number(form.arenaId),
+        sides: cleanedSides,
       }
       if (editingSlug) {
         await api.adminArenaUpdate(token.trim(), editingSlug, payload)
@@ -174,10 +191,110 @@ export default function ArenaAdmin() {
                   <input value={form.bonusNote} onChange={(e) => setForm({ ...form, bonusNote: e.target.value })} placeholder="1 BNB Official Seed" />
                 </label>
               </div>
+              <div className="row">
+                <label className="field" style={{ flex: 2 }}>
+                  <span className="label">BANNER IMAGE URL (OPTIONAL)</span>
+                  <input
+                    value={form.bannerUrl}
+                    onChange={(e) => setForm({ ...form, bannerUrl: e.target.value })}
+                    placeholder="https://…/banner.png"
+                  />
+                </label>
+                <label className="field" style={{ flex: 1 }}>
+                  <span className="label">SORT ORDER</span>
+                  <input
+                    type="number"
+                    value={form.sortOrder}
+                    onChange={(e) => setForm({ ...form, sortOrder: e.target.value })}
+                  />
+                </label>
+              </div>
               <label className="field">
                 <span className="label">RULES / DESCRIPTION</span>
                 <input value={form.rules} onChange={(e) => setForm({ ...form, rules: e.target.value })} />
               </label>
+
+              <div className="field">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="label">SIDES / CAMPS (OPTIONAL PREVIEW, UP TO 4)</span>
+                  {(form.sides || []).length < 4 && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setForm({
+                        ...form,
+                        sides: [
+                          ...(form.sides || []),
+                          { name: '', symbol: '', color: SIDE_COLORS[(form.sides || []).length % 4], tagline: '', captain: '' },
+                        ],
+                      })}
+                    >
+                      + Add Side
+                    </button>
+                  )}
+                </div>
+                {(form.sides || []).map((s, idx) => (
+                  <div key={idx} style={{ border: '1px solid var(--border, #2a2a2a)', padding: 8, marginTop: 6, display: 'grid', gap: 6 }}>
+                    <div className="row">
+                      <input
+                        style={{ flex: 2 }}
+                        placeholder={`Side #${idx + 1} Name (e.g. DeepSeek Red)`}
+                        value={s.name}
+                        onChange={(e) => {
+                          const next = form.sides.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it))
+                          setForm({ ...form, sides: next })
+                        }}
+                      />
+                      <input
+                        style={{ flex: 1 }}
+                        placeholder="SYMBOL"
+                        value={s.symbol}
+                        onChange={(e) => {
+                          const next = form.sides.map((it, i) => (i === idx ? { ...it, symbol: e.target.value } : it))
+                          setForm({ ...form, sides: next })
+                        }}
+                      />
+                      <select
+                        style={{ width: 92 }}
+                        value={s.color || SIDE_COLORS[idx % 4]}
+                        onChange={(e) => {
+                          const next = form.sides.map((it, i) => (i === idx ? { ...it, color: e.target.value } : it))
+                          setForm({ ...form, sides: next })
+                        }}
+                      >
+                        {SIDE_COLORS.map((col) => <option key={col} value={col}>{col}</option>)}
+                      </select>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => setForm({ ...form, sides: form.sides.filter((_, i) => i !== idx) })}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="row">
+                      <input
+                        style={{ flex: 2 }}
+                        placeholder="Tagline (optional)"
+                        value={s.tagline}
+                        onChange={(e) => {
+                          const next = form.sides.map((it, i) => (i === idx ? { ...it, tagline: e.target.value } : it))
+                          setForm({ ...form, sides: next })
+                        }}
+                      />
+                      <input
+                        style={{ flex: 2 }}
+                        placeholder="Captain 0x… (optional)"
+                        value={s.captain}
+                        onChange={(e) => {
+                          const next = form.sides.map((it, i) => (i === idx ? { ...it, captain: e.target.value } : it))
+                          setForm({ ...form, sides: next })
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
               <div className="row" style={{ alignItems: 'center' }}>
                 <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                   <input
@@ -235,11 +352,21 @@ export default function ArenaAdmin() {
                                 subtitle: c.subtitle || '',
                                 badge: c.badge || '',
                                 bonusNote: c.bonusNote || '',
+                                bannerUrl: c.bannerUrl || '',
                                 rules: c.rules || '',
                                 status: c.status,
                                 featured: Boolean(c.featured),
                                 sortOrder: c.sortOrder ?? 100,
                                 arenaId: c.arenaId ? String(c.arenaId) : '',
+                                sides: Array.isArray(c.sides) && c.sides.length > 0
+                                  ? c.sides.map((s) => ({
+                                    name: s.name || '',
+                                    symbol: s.symbol || '',
+                                    color: s.color || 'red',
+                                    tagline: s.tagline || '',
+                                    captain: s.captain || '',
+                                  }))
+                                  : [],
                               })
                             }}
                           >

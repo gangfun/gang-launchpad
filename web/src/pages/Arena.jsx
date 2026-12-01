@@ -360,6 +360,14 @@ export default function Arena() {
           <div className="arena-sides-grid">
             {campaigns.map((c) => (
               <div key={c.slug} className={`arena-side ${c.featured ? 'winner' : ''}`}>
+                {c.bannerUrl && (
+                  <img
+                    src={c.bannerUrl}
+                    alt={c.title}
+                    loading="lazy"
+                    style={{ width: '100%', maxHeight: 110, objectFit: 'cover', borderRadius: 4, marginBottom: 8 }}
+                  />
+                )}
                 <div className="arena-side-head">
                   <b>{c.title}</b>
                   <div className="check-badges">
@@ -572,6 +580,14 @@ export default function Arena() {
             </div>
           </div>
           <div className="check-body">
+            {activeCampaign.bannerUrl && (
+              <img
+                src={activeCampaign.bannerUrl}
+                alt={activeCampaign.title}
+                loading="lazy"
+                style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 4, marginBottom: 10 }}
+              />
+            )}
             {activeCampaign.subtitle && <div className="muted">{activeCampaign.subtitle}</div>}
             {activeCampaign.bonusNote && <div className="check-usd">{activeCampaign.bonusNote}</div>}
             {activeCampaign.rules && <div className="muted">{activeCampaign.rules}</div>}

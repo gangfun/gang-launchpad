@@ -167,10 +167,14 @@ async function verifyX(url, target, expected, fetchImpl) {
 }
 
 /**
- * Verifies a public Binance Square post strictly via Binance Square's structured content detail API.
+ * Verifies a public Binance Square post via a configured structured content-detail endpoint
+ * (`BINANCE_SQUARE_DETAIL_API`, e.g. `https://square-indexer.internal/post/{postId}`).
+ * Note: Binance Square's official OpenAPI (`/pgc/openApi/content/add`) is publish-only and does not expose a
+ * public unauthenticated `content/detail` read endpoint, so automatic Square attestation requires an operator-configured
+ * structured reader endpoint; X and GitHub work out of the box.
  * Security: NEVER checks `@handle` in post body HTML (which any stranger could spoof by mentioning the target).
  */
-async function verifyBinanceSquare(url, target, expected, fetchImpl) {
+async function verifyBinanceSquare(url, target, expected, fetchImpl, squareDetailApi) {
   if (!SQUARE_HOSTS.has(url.hostname.toLowerCase())) {
     throw new Error('Binance Square proofUrl must be on binance.com')
   }
@@ -178,9 +182,24 @@ async function verifyBinanceSquare(url, target, expected, fetchImpl) {
   if (!match) {
     throw new Error('Binance Square proofUrl must include /square/post/<post_id>')
   }
+  const tpl = String(squareDetailApi ?? '').trim()
+  if (!tpl) {
+    throw new Error(
+      'Binance Square auto-verification is not enabled (Binance Square OpenAPI is publish-only; configure BINANCE_SQUARE_DETAIL_API or verify via X / GitHub)',
+    )
+  }
   const postId = match[1]
-  const apiUrl = `https://www.binance.com/bapi/composite/v1/public/pgc/openApi/content/detail?id=${postId}`
-  const json = await fetchJson(fetchImpl, apiUrl)
+  const apiUrl = tpl.includes('{postId}') ? tpl.replaceAll('{postId}', encodeURIComponent(postId)) : `${tpl}${encodeURIComponent(postId)}`
+  let parsedApi
+  try {
+    parsedApi = new URL(apiUrl)
+  } catch {
+    throw new Error('BINANCE_SQUARE_DETAIL_API must produce a valid http(s) URL')
+  }
+  if (parsedApi.protocol !== 'https:' && parsedApi.protocol !== 'http:') {
+    throw new Error('BINANCE_SQUARE_DETAIL_API must use http or https')
+  }
+  const json = await fetchJson(fetchImpl, parsedApi.toString())
   const post = json?.data ?? json
   const authorCandidates = [
     post?.author?.username,
@@ -203,7 +222,11 @@ async function verifyBinanceSquare(url, target, expected, fetchImpl) {
 
 export async function verifyPublicProof(
   { platform, target: rawTarget, proofUrl, moduleAddress, claimant, nonce },
-  { fetchImpl = globalThis.fetch, githubToken = process.env.GITHUB_TOKEN } = {},
+  {
+    fetchImpl = globalThis.fetch,
+    githubToken = process.env.GITHUB_TOKEN,
+    squareDetailApi = process.env.BINANCE_SQUARE_DETAIL_API,
+  } = {},
 ) {
   if (typeof fetchImpl !== 'function') throw new Error('fetch implementation required')
   const target = normalizeTarget(platform, rawTarget)
@@ -212,6 +235,6 @@ export async function verifyPublicProof(
 
   if (target.platformId === 1) return verifyX(url, target, expected, fetchImpl)
   if (target.platformId === 2) return verifyGitHub(url, target, expected, fetchImpl, githubToken)
-  if (target.platformId === 3) return verifyBinanceSquare(url, target, expected, fetchImpl)
+  if (target.platformId === 3) return verifyBinanceSquare(url, target, expected, fetchImpl, squareDetailApi)
   throw new Error(`unsupported platform ${target.platformId}`)
 }
