@@ -141,7 +141,7 @@ curve, anything else = PancakeSwap" as a bug. A PancakeSwap pool of such a token
 - Creating: `createGangSwap(name, symbol, logoURI, metaURI, gradBnb, migrator)` names the version expected, the pad's
   current `gangSwapMigrator()`, or reverts `GangSwapVersionChanged(current)`; also inside `createWithSalt` and
   `createWithAgentWindow`.
-- With a graduation reward (0.54.0+, on a pad that serves it; mainnet's does not yet):
+- With a graduation reward (0.54.0+, on a pad that serves it; mainnet and testnet since 2026-11-26):
   `createGangSwapWithGradReward(name, symbol, logoURI, metaURI, gradBnb, migrator, cfg)`, `cfg` as `createWithGradReward`'s
   with `carryBps`, `promoteBps` and `promoteWindow` 0. Not payable: `cfg.seed` is pulled from the creator in WBNB (the pad's
   allowance must cover it; a larger one is not reduced to it). Also inside both wrappers. No getter names the entry: call it statically with an empty `cfg`;
