@@ -16,9 +16,7 @@ import {Pad3VanityDeployer} from "../src/gang/Pad3VanityDeployer.sol";
 import {IGangSwapPad} from "../src/gang/interfaces/IGangSwapPad.sol";
 import {Pad3VanitySalt} from "./Pad3VanitySalt.sol";
 
-import {
-    IOpenMigrator, IOpenFactory, IOpenFees, IOpenBoost, IOpenRouter, IOpenWbnb
-} from "./OpenGangSwap.s.sol";
+import {IOpenMigrator, IOpenFactory, IOpenFees, IOpenBoost, IOpenRouter, IOpenWbnb} from "./OpenGangSwap.s.sol";
 
 interface IOpenV2Factory is IOpenFactory {
     function INIT_CODE_PAIR_HASH() external view returns (bytes32);
@@ -207,7 +205,10 @@ contract OpenGangSwapV2 is Script {
         _sameCode(3, v.factory, abi.encode(migrator, v.fees));
         _sameCode(4, router, abi.encode(v.factory, wbnb));
         IOpenV2Fees fees = IOpenV2Fees(v.fees);
-        if (fees.boost() != v.boost || fees.migrator() != migrator || fees.factory() != v.factory || fees.quote() != wbnb) {
+        if (
+            fees.boost() != v.boost || fees.migrator() != migrator || fees.factory() != v.factory
+                || fees.quote() != wbnb
+        ) {
             revert Check("fees wiring");
         }
         if (m.quote() != wbnb || !m.wired()) revert Check("migrator quote / wired");
