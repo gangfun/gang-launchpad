@@ -3,7 +3,7 @@
 - 日期：2026-12-02（Asia/Shanghai）
 - 网络：BSC 主网（56）
 - 对接说明：`docs/GANGSWAP-INTEGRATION.md`（v2 一节）
-- 状态：**v2 已部署并在 BscScan 验证；还没有登记，pad 仍使用 v1**（`gangSwapMigrator()` = `0x22e13298D48100420F2F386D70D18E498161B20b`）。已有的币不受影响，始终使用创建时的版本。
+- 状态：**v2 已部署、在 BscScan 验证并已登记；新币仍使用 v1**（`gangSwapMigrator()` = `0x22e13298D48100420F2F386D70D18E498161B20b`）。已有的币不受影响，始终使用创建时的版本。
 
 ## 第 1 步：部署
 
@@ -24,7 +24,15 @@
 - factory 没有 pair；pad 未登记；fees 还不是 bucket operator。
 - 五个合约的源码都已在 BscScan 验证。
 
-## 后续步骤（都需要 Safe）
+## 第 2 步：登记
 
-1. 登记：`addLaunchpad(pad)`、bucket `setOperator(fees, true)`，由 `OpenGangSwapV2` 的 `list` 生成。登记后新币仍使用 v1。
-2. 切换：`setGangSwapMigrator(v2 migrator)`，由 `OpenGangSwapV2` 的 `open` 生成，签名前重新生成。只对之后创建的币生效。
+Safe `0x2866369F7acEFC9760bdE7779362fae5cD68B41E` nonce 65，交易 `0xecea55539d7513373646dab958921898e0963d55be3b4f5f29e1e0df9d1610d6`（区块 136949565），批次由 `OpenGangSwapV2` 的 `list` 生成：
+
+1. migrator `addLaunchpad(0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29)`
+2. bucket `setOperator(0xF26a127b7ae75F9cFb1fb76E8BfD31E8d96edC84, true)`
+
+执行后核对：`launchpads(pad)` = true；bucket `operators(v2 fees)` = true；v1 fees `0xa9D9a67D724d487f843d37db92162F6728c58900` 仍是 operator；pad 的 `gangSwapMigrator()` 仍是 v1。
+
+## 后续步骤（需要 Safe）
+
+1. 切换：`setGangSwapMigrator(v2 migrator)`，由 `OpenGangSwapV2` 的 `open` 生成，签名前重新生成。只对之后创建的币生效。
