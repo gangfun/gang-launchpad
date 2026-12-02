@@ -5,10 +5,12 @@ import { api, bnb, short } from '../api.js'
 import { useT } from '../i18n.jsx'
 import Win from '../components/Win.jsx'
 
-const PREGATE_VAULT = import.meta.env.VITE_PREGATE_VAULT || ''
+const TARGET_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID || 56)
+const PREGATE_VAULT =
+  import.meta.env.VITE_PREGATE_VAULT ||
+  (TARGET_CHAIN_ID === 97 ? '0x07Fa95c32fb08a229393229794B4E3e21c547D80' : '0x6756EF4EcC9865e63712CE5b5f4add91c1Ec7386')
 const PAD3 = import.meta.env.VITE_PAD3 || '0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29'
 const RPC_URL = import.meta.env.VITE_BSC_RPC || 'https://bsc-dataseed.binance.org'
-const TARGET_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID || 56)
 const TARGET_CHAIN_HEX = `0x${TARGET_CHAIN_ID.toString(16)}`
 const TARGET_CHAIN_NAME = TARGET_CHAIN_ID === 97 ? 'BSC Testnet (97)' : 'BNB Smart Chain (56)'
 

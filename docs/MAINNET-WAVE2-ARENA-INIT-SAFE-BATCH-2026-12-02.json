@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "chainId": "56",
+  "createdAt": 0,
+  "meta": {
+    "name": "gang: Wave 2 \u2014 initialize Pad3ArenaModule on GangLaunchpad 3.0",
+    "txBuilderVersion": "1.16.5",
+    "createdFromSafeAddress": "0x2866369F7acEFC9760bdE7779362fae5cD68B41E"
+  },
+  "transactions": [
+    {
+      "to": "0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29",
+      "value": "0",
+      "data": "0x63f5f09f0000000000000000000000003464aa1097aa46502db847e4c6d0a2d52a871af4000000000000000000000000c833cec2b283759003945c0bf8c048ab1949af76000000000000000000000000c1282e7fd3dfa5e00e74e9ebf8c54fffb5763194",
+      "contractMethod": null,
+      "contractInputsValues": null
+    },
+    {
+      "to": "0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29",
+      "value": "0",
+      "data": "0xd8ed4400000000000000000000000000b6f1f1bfb92476abb0998b425de0dec5f927cfc70000000000000000000000000000000000000000000000000000000000000001",
+      "contractMethod": null,
+      "contractInputsValues": null
+    },
+    {
+      "to": "0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29",
+      "value": "0",
+      "data": "0x7a6bc98300000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": null,
+      "contractInputsValues": null
+    }
+  ]
+}
