@@ -72,6 +72,10 @@ export const GANG_GENS = {
       // GangCallBond (喊单保证金, docs/SPEC-AGENT-CALLS-2026-11-09.md §5), 2026-11-09, block 132609869
       // (docs/MAINNET-CALL-BOND-2026-11-09.md)
       callBond: '0x6d6e4A36e9a231cCc932151cdbFb087Cf3860c3D',
+      // claim-burn-v1 (指名悬赏认领), 2026-12-02, block 136983916 (registry 0xb70F…98d5)
+      claimFactory: '0x7De1AB4f48EabC76845864011a46d0756753d7AB',
+      // GangPreGateVault (玻璃房开闸蓄水池), 2026-12-02, block 136983835
+      preGateVault: '0x6756EF4EcC9865e63712CE5b5f4add91c1Ec7386',
     },
     // 2026-10-31, pad block 130874052: 2.0 with the creator fee and the graduation target the creator picks (the create
     // target until 3.0; its tokens trade and claim here); its own GangRouter, GangBond, buy-back factory
