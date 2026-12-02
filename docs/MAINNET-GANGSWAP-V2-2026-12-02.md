@@ -3,7 +3,7 @@
 - 日期：2026-12-02（Asia/Shanghai）
 - 网络：BSC 主网（56）
 - 对接说明：`docs/GANGSWAP-INTEGRATION.md`（v2 一节）
-- 状态：**v2 已部署、在 BscScan 验证并已登记；新币仍使用 v1**（`gangSwapMigrator()` = `0x22e13298D48100420F2F386D70D18E498161B20b`）。已有的币不受影响，始终使用创建时的版本。
+- 状态：**v2 已开放：之后创建的 GangSwap 币使用 v2**（`gangSwapMigrator()` = `0xAEFD8822DB56D81d809f693678f4Dfc929175b12`）。已有的币不受影响，始终使用创建时的版本。
 
 ## 第 1 步：部署
 
@@ -33,6 +33,11 @@ Safe `0x2866369F7acEFC9760bdE7779362fae5cD68B41E` nonce 65，交易 `0xecea55539
 
 执行后核对：`launchpads(pad)` = true；bucket `operators(v2 fees)` = true；v1 fees `0xa9D9a67D724d487f843d37db92162F6728c58900` 仍是 operator；pad 的 `gangSwapMigrator()` 仍是 v1。
 
-## 后续步骤（需要 Safe）
+## 第 3 步：切换
 
-1. 切换：`setGangSwapMigrator(v2 migrator)`，由 `OpenGangSwapV2` 的 `open` 生成，签名前重新生成。只对之后创建的币生效。
+批次由 `OpenGangSwapV2` 的 `open`（`GANGSWAP_REPLACE=true`）在主网当前状态上生成，签名前重新生成。
+
+- Safe nonce 66，交易 `0x62c0354c065b846852072aed6a4c4e68a2eff84b29eb05087c019597d00b9491`（区块 136969621）：`setGangSwapMigrator(0x22e13298D48100420F2F386D70D18E498161B20b)`，把 v1 重新设了一次，状态不变。
+- Safe nonce 67，交易 `0x550d793e700e531783c5ec7c5de4da03cf26042807d2a598329119e19c9a8169`（区块 136973800）：`setGangSwapMigrator(0xAEFD8822DB56D81d809f693678f4Dfc929175b12)`。
+
+执行后核对：`gangSwapMigrator()` = v2 migrator。已有的币不变，始终使用创建时的版本；v1 fees 仍是 bucket operator。回滚：`setGangSwapMigrator(0x22e13298D48100420F2F386D70D18E498161B20b)`，只影响之后创建的币。
