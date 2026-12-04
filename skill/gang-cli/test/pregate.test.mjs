@@ -34,3 +34,12 @@ test('preGateVaultAddress reads env overrides cleanly', () => {
     else process.env.GANG_PREGATE_VAULT = prev
   }
 })
+
+test('pregate: mainnet deposits paused for the listed vault only', async () => {
+  const { preGateDepositsPaused, PAUSED_PREGATE_VAULTS } = await import('../src/pregate.js')
+  const v = PAUSED_PREGATE_VAULTS[0]
+  assert.equal(preGateDepositsPaused(false, v), true)
+  assert.equal(preGateDepositsPaused(false, v.toLowerCase()), true)
+  assert.equal(preGateDepositsPaused(true, v), false)
+  assert.equal(preGateDepositsPaused(false, '0x07Fa95c32fb08a229393229794B4E3e21c547D80'), false)
+})
