@@ -266,7 +266,7 @@ const call = ({ to, data, from, value }) => {
     }[f.name]?.() ?? revert
     if (at === PANCAKE[0] && f.name === 'getAmountsOut') {
       assert.deepEqual(args[1].map(lc), lc(args[1][0]) === GANG ? [GANG, WBNB] : [WBNB, GANG])
-      return ok([args[0], lc(args[1][0]) === WBNB ? 100n * E18 : E18 / 100n])
+      return world.conversionFailure ?? ok([args[0], lc(args[1][0]) === WBNB ? 100n * E18 : E18 / 100n])
     }
   }
   if (at === MIGRATOR2) return { factory: () => ok(FACTORY2), boost: () => ok(BOOST2) }[f.name]?.() ?? revert
@@ -2280,7 +2280,8 @@ esac
     let call = decodeFunctionData({ abi: G.GANGSWAP_PAD_ABI, data: result.tx.data })
     assert.equal(call.functionName, 'createGangSwapQuoted')
     assert.deepEqual(call.args.slice(4).map(String).map(lc), [GANG, zeroAddress, String(6n * E18), LIVE_GANG.migrator])
-    assert.deepEqual([result.quote, result.graduationAt, result.graduationTargetBnb], ['GANG', '6000000', 6])
+    assert.deepEqual([result.quote, result.graduationAt, result.graduationTargetBnb], ['tGANG', '6000000', 6])
+    assert.equal(result.venue.trading, implicit.venue.trading)
 
     result = await create({ quote: 'GANG', 'grad-reward': '100000' })
     assert.deepEqual([result.step, lc(result.tx.to)], ['approve-quote', GANG])
@@ -2305,35 +2306,111 @@ esac
     }
     await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
     const mainnet = await cli(['create', '--name', 'G', '--symbol', 'GSW', '--venue', 'gangswap', '--quote', 'GANG', '--calldata'])
-    assert.match(mainnet.error, /not open on mainnet/)
+    assert.equal(mainnet.error, 'GANG GangSwap is not open on mainnet yet: drop --quote GANG (WBNB GangSwap is available) or use --testnet')
   })
 
   await test('GANG pool trades use the GANG router, BNB legs use PancakeSwap, and fees pay GANG', async () => {
     grad({ gang: true, migratorOf: { [GS2]: LIVE_GANG.migrator }, gangAllow: maxUint256, tokenAllow: maxUint256 })
     const buy = await run('buy', { token: GS2, amount: '1' })
     assert.equal(buy.router, LIVE_GANG.router)
-    assert.equal(buy.quote, 'GANG')
+    assert.equal(buy.quote, 'tGANG')
     const decoded = decodeFunctionData({ abi: G.GANGSWAP_ROUTER_ABI, data: buy.tx.data })
     assert.equal(decoded.functionName, 'swapExactTokensForTokens')
     assert.deepEqual(decoded.args[2].map(lc), [GANG, GS2])
     const q = await run('quote', { token: GS2, amount: '1' })
     assert.equal(q.tokensOut, buy.expectTokens)
     assert.equal(q.router, LIVE_GANG.router)
+    const status = await run('status', { token: GS2 })
+    assert.deepEqual([q.quote, status.quote, status.gangSwap.quote, status.gangSwap.warning], ['tGANG', 'tGANG', 'tGANG', G.PANCAKE_WARNING])
     const bnb = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true })
     assert.equal(bnb.function, 'poolBuyBNB', JSON.stringify(bnb))
     assert.equal(lc(bnb.tx.to), GANG_ROUTER)
-    assert.match(bnb.next, /--use-quote/)
+    assert.match(bnb.next, /--use-quote.*--calldata/)
+    assert.equal(bnb.converts, `BNB→GANG only; does not buy ${GS2}`)
+    world.native = 0n
+    const unfunded = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true })
+    assert.equal(unfunded.hint, 'add --use-quote to pay from tGANG instead')
+    world.native = 10n * E18
     const sell = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
     assert.equal(sell.function, 'swapExactTokensForTokens')
     assert.equal(sell.receive, 'GANG')
     assert.match(sell.bnbConversion.next, /--convert-quote/)
+    assert.match(sell.warning, /pays GANG.*--convert-quote/)
+    for (const failure of [revert, rpcDown]) {
+      world.conversionFailure = failure
+      const withoutBnbQuote = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
+      assert.equal(withoutBnbQuote.success, true, JSON.stringify(withoutBnbQuote))
+      assert.equal(lc(withoutBnbQuote.tx.to), LIVE_GANG.router)
+      assert.match(withoutBnbQuote.warning, /pays GANG.*--convert-quote/)
+      assert.match(withoutBnbQuote.bnbConversion.error, /no usable pool|RPC error/)
+    }
+    world.conversionFailure = null
     const converted = await run('sell', { token: GS2, amount: '1', 'to-bnb': true, 'convert-quote': true })
     assert.equal(converted.function, 'poolSellForBNB', JSON.stringify(converted))
     assert.equal(lc(converted.tx.to), GANG_ROUTER)
     const r = await fee(['--token', GS2, '--from', ME, '--claim', '--part', 'pool', '--calldata'])
-    assert.deepEqual([r.success, r.step, r.quote, r.amount, lc(r.tx?.to)], [true, 'claim-gangswap-fee', 'GANG', '2', LIVE_GANG.fees], JSON.stringify(r))
+    assert.deepEqual([r.success, r.step, r.quote, r.amount, lc(r.tx?.to)], [true, 'claim-gangswap-fee', 'tGANG', '2', LIVE_GANG.fees], JSON.stringify(r))
     assert.deepEqual(decodeFunctionData({ abi: G.GANGSWAP_FEES_ABI, data: r.tx.data }).args.map(lc), [GS2, lc(ME)])
   })
+  await test('BNB conversion preserves wallet execute next on both venues and MCP shows the sell warning', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gang-gangswap-conversion-'))
+    let child
+    try {
+      writeFileSync(join(dir, 'baw'), `#!/bin/sh
+case "$1 $2" in
+  "wallet address") echo '{"success":true,"data":{"addresses":[{"binanceChainId":"97","address":"${ME}"}]}}';;
+  "contract-call preview") echo '{"success":true,"data":{"requestId":"req-conversion"}}';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 })
+      const walletEnv = { PATH: `${dir}:/usr/bin:/bin`, GANG_NOTES_DIR: join(dir, 'notes') }
+      for (const graduated of [false, true]) {
+        world = { ...fresh(), gang: true, graduated, migratorOf: { [GS2]: LIVE_GANG.migrator }, tokenAllow: maxUint256 }
+        const flags = ['buy', '--token', GS2, '--amount', '0.01', '--pay-bnb', '--testnet']
+        const wallet = await cli(flags, walletEnv)
+        assert.deepEqual([wallet.success, wallet.next, wallet.converts], [true, 'gang execute --request-id req-conversion', `BNB→GANG only; does not buy ${GS2}`], JSON.stringify(wallet))
+        assert.match(wallet.afterThisLands, /--use-quote/)
+        assert.doesNotMatch(wallet.afterThisLands, /--calldata/)
+        const raw = await cli([...flags, '--calldata', '--from', ME], walletEnv)
+        assert.equal(raw.success, true, JSON.stringify(raw))
+        assert.match(raw.next, /--use-quote.*--calldata/)
+        assert.equal(raw.afterThisLands, undefined)
+      }
+      world.graduated = false
+      const agentNote = { attached: false, hint: 'No note attached. Add it on the token buy.' }
+      const curveBuy = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true, note: 'one line' }, { conversion: { agentNote } })
+      assert.deepEqual(curveBuy.agentNote, agentNote)
+      world.conversionFailure = revert
+      const curveSell = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
+      assert.deepEqual([curveSell.success, curveSell.quote, curveSell.receive], [true, 'tGANG', 'GANG'])
+      assert.match(curveSell.warning, /pays GANG.*--convert-quote/)
+      assert.match(curveSell.bnbConversion.error, /no usable pool/)
+      world.graduated = true
+      child = spawn(process.execPath, [CLI, 'mcp'], { env: env(walletEnv), stdio: ['pipe', 'pipe', 'ignore'] })
+      const reply = new Promise((resolve, reject) => {
+        let buf = ''
+        child.once('error', reject)
+        child.stdout.on('data', (chunk) => {
+          buf += chunk
+          for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+            const m = JSON.parse(buf.slice(0, i))
+            if (m.id === 2) resolve(m.result)
+          }
+        })
+      })
+      const send = (m) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
+      send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
+      send({ id: 2, method: 'tools/call', params: { name: 'gang_sell', arguments: { token: GS2, amount: '1000', toBnb: true, testnet: true } } })
+      const { structuredContent: sell } = await reply
+      assert.deepEqual([sell.success, sell.quote, sell.receive, sell.next], [true, 'tGANG', 'GANG', 'gang execute --request-id req-conversion'], JSON.stringify(sell))
+      assert.match(sell.warning, /pays GANG.*--convert-quote/)
+      assert.match(sell.bnbConversion.error, /no usable pool/)
+    } finally {
+      if (child) { child.stdin.end(); child.kill() }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 } finally {
   server.close()
 }

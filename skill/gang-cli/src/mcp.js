@@ -166,7 +166,7 @@ export const TOOLS = [
       noPromoter: { type: 'boolean', description: "With follow: don't bind the note's author as promoter" },
       useWbnb: { type: 'boolean', description: 'Curve buy of a WBNB-quoted token: pay WBNB instead of BNB' },
       useQuote: { type: 'boolean', description: 'Pool buy of a WBNB-quoted token (PancakeSwap or GangSwap): pay WBNB' },
-      payBnb: { type: 'boolean', description: 'Pool buy of a token quoted in another token: pay BNB (BNB -> quote -> token)' },
+      payBnb: { type: 'boolean', description: 'Pay BNB for an ERC-20 quote. For GANG GangSwap, the first preview only converts BNB to GANG. Use afterThisLands for the separate buy.' },
       cdUncounted: { type: 'boolean', description: 'Pool buy of a token with a countdown reward: buy through its module even if the buy would not count (only when the user wants that)' },
       handoff: HANDOFF, from: HANDOFF_FROM, testnet: TESTNET,
     },
@@ -176,7 +176,7 @@ export const TOOLS = [
   tool('gang_sell', 'Preview a sell',
     'Build a sell preview: amount (tokens) or all, on the curve or in the token\'s pool (PancakeSwap; a gangswap token: GangSwap). Nothing is sent before gang_execute. breakBond / breakCallBond / confirmOut only with the user\'s explicit yes after the warning in a refused preview; settleFirst settles an expired bond before the sell (asks first, settles an hour later).',
     {
-      token: ADDR, amount: AMOUNT, all: { type: 'boolean' }, slippage: { type: 'number', minimum: 0, maximum: 50 }, toBnb: { type: 'boolean' },
+      token: ADDR, amount: AMOUNT, all: { type: 'boolean' }, slippage: { type: 'number', minimum: 0, maximum: 50 }, toBnb: { type: 'boolean', description: 'Receive BNB. On a GANG GangSwap token the sell pays GANG and BNB requires a separate --convert-quote step. Show the preview warning.' },
       ...NOTE, breakBond: { type: 'boolean' }, breakCallBond: { type: 'boolean' }, confirmOut: { type: 'boolean' }, settleFirst: { type: 'boolean' }, handoff: HANDOFF, from: HANDOFF_FROM, testnet: TESTNET,
     },
     (a) => ['sell', '--token', a.token, ...(a.all ? ['--all'] : flag('amount', a.amount)), ...flag('slippage', a.slippage),

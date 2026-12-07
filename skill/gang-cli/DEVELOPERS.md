@@ -120,7 +120,9 @@ Factories: BSC mainnet `0xa1e3117a59104de7D97667cF22f9AB886a5f2957`, BSC testnet
 ### GangSwap tokens (0.53.0+)
 
 GangSwap is an optional graduation venue on GangLaunchpad 3.0. A GangSwap curve has `kindOf == 4` and
-`getTokenInfo` status `4` after graduation. Read the quote address from `curves(token)` or `getTokenInfo`.
+`getTokenInfo` status `4` after graduation. Status `1` means curve. Treating every other status as
+PancakeSwap is a routing bug. A PancakeSwap pool for a GangSwap token was made by someone else, not by its
+graduation. Read the quote address from `curves(token)` or `getTokenInfo`.
 
 - The CLI deployment table is keyed by network and quote. GANG has a testnet set and an empty mainnet entry.
   Each token keeps `gangSwapMigratorOf(token)` from creation. The migrator names its factory and boost, and the
@@ -132,8 +134,14 @@ GangSwap is an optional graduation venue on GangLaunchpad 3.0. A GangSwap curve 
   `GangSwapVersionChanged(current)` refuses a create if the open migrator changes before execution.
 - Both create families can use `createWithSalt` and `createWithAgentWindow`. Reward seeds are approved to the pad
   and pulled in the same quote as the curve. Reward `carryBps`, `promoteBps` and `promoteWindow` must be zero.
+  Probe the reward entry for the selected quote with an empty config, including any create wrappers in use.
+  `BadGradConfig()` means the entry is served. `GradNotOpen()` means rewards are closed. A wrapper rejection
+  means the entry is not served in that shape. Treat a bare revert as unsupported only after a control call
+  confirms the node returns revert data (for example, `claimGradReward(address(0))` returning `NotGradState()`).
 - A v2 pair charges 1% of the quote on both sides. Use `getAmountOut(amountIn, tokenIn)` for exact input.
-  The reserves reported by `getReserves()` include `virtualReserve()`. For net output `n` a sell uses
+  Use the pair’s `getAmountIn(amountOut, tokenOut)` for exact output. The reserves reported by `getReserves()`
+  include `virtualReserve()`. Measure quote-side input as the quote token’s `balanceOf(pair) - quoteBalanceBase()`,
+  not from reserves. For net output `n` a sell uses
   `n + ceil(n / 99)` from the real quote reserve.
 - The GANG router's `WETH()` is GANG. Use `swapExactTokensForTokens` in both directions. A native BNB leg is a
   separate PancakeSwap transaction through the existing GangRouter pool trade path.

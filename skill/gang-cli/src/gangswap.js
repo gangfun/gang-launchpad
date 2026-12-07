@@ -162,7 +162,7 @@ export const GANGSWAP_ROUTER_ABI = parseAbi([
   'function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
   'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
 ])
-const ERC20_ABI = parseAbi(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)'])
+const ERC20_ABI = parseAbi(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)', 'function symbol() view returns (string)'])
 /** What `gang tx` decodes a GangSwap tx's logs with. */
 export const GANGSWAP_EVENT_ABIS = [GANGSWAP_PAD_ABI, MIGRATOR_ABI, BOOST_ABI, GANGSWAP_FEES_ABI, PAIR_ABI]
 export const HINTS = {
@@ -319,7 +319,7 @@ export const gangSwapCreateView = ({ migrator, version, quoteSymbol = 'WBNB' }, 
   protocolVersion: version,
   versionNote: `the GangSwap version is fixed at this create, for good: GangSwapMigrator ${migrator}. The create names it: if the pad gives new tokens another version before the tx lands, the tx reverts (GangSwapVersionChanged) and nothing is created. A later version never changes this token's pool, fees or router`,
   permanent: 'PERMANENT: the venue is fixed at this create, for good; nobody can move the token to PancakeSwap later',
-  trading: quoteSymbol === 'GANG' ? 'After graduation, trades use the token’s GangSwapRouter.' : `${VENUE_LINE}: only GangSwapRouter (gang buy / gang sell) and tools that support GangSwap trade it, and sites such as DexScreener may not list it. A PancakeSwap pool of this token would be someone else's`,
+  trading: `${VENUE_LINE}: only GangSwapRouter (gang buy / gang sell) and tools that support GangSwap trade it, and sites such as DexScreener may not list it. A PancakeSwap pool of this token would be someone else's`,
   buyBack: `a scheduled buy-back and burn starts at graduation. ${version === 'v2' ? 'About 40 steps in quiet conditions, up to about 140. Each step is capped at 0.5% of the effective quote reserve.' : 'About 40 steps over about 5 minutes.'}`,
   fee: feeRule(version, quoteSymbol),
   terms: `${quoteSymbol} quote, untaxed, no modules (no bond, promoter share, base, vault, countdown reward or recipient). ${gradReward ? 'With the graduation reward you fund (see gradReward): it is paid from your seed only, never from the curve, the fees, the GangSwap pool or its buy-back' : 'No graduation reward'}.`,
@@ -508,6 +508,10 @@ async function askAddress(ctx, what, at, abi, fn, args = []) {
   if (isZero(a)) throw new PoolError(`${what} is not set (${fn} is 0)`, { pad: ctx.pad })
   return a
 }
+
+/** Display the on-chain symbol for GANG without using it to select a deployment. */
+export const gangSwapQuoteSymbol = (ctx, quote) => same(quote, ctx.wbnb) ? 'WBNB'
+  : cached(ctx, `quote-symbol:${quote}`, async () => (await ctx.read(quote, ERC20_ABI, 'symbol').catch(() => null)) || 'GANG')
 
 /** The GangSwapMigrator (version) `token` got at its create, for good. 0 is an error: never the version new tokens get. */
 export const gangSwapMigratorOf = (ctx, token) => cached(ctx, `of:${token}`, () => askAddress(ctx, 'this token\'s GangSwap version', ctx.pad, GANGSWAP_PAD_ABI, 'gangSwapMigratorOf', [token]))
@@ -743,14 +747,15 @@ function feeWindowOf(ctx, token, set) {
     ])
     if (isZero(pair)) throw new PoolError('the boost has no record of this token')
     if (closed) return { state: 'closed', sharePct: 70 }
+    const quoteSymbol = await gangSwapQuoteSymbol(ctx, set.quote)
     const closesAfter = lastStepAt + FEE_GRACE_SECONDS
     if (left > 0n || (await ctx.client.getBlock()).timestamp < closesAfter) {
-      return { state: 'in-window', sharePct: 0, ...(left === 0n && { graceEndsAt: Number(closesAfter) }), note: `The pool claim pays 0 ${set.quoteSymbol} during the buy-back and its one-minute grace period. All fees go to the platform during this period.` }
+      return { state: 'in-window', sharePct: 0, ...(left === 0n && { graceEndsAt: Number(closesAfter) }), note: `The pool claim pays 0 ${quoteSymbol} during the buy-back and its one-minute grace period. All fees go to the platform during this period.` }
     }
     return {
       state: 'awaiting-collection', sharePct: 0, graceEndsAt: Number(closesAfter),
       closeWindow: `gang creator-fee --token ${token} --close-window${netOf(ctx) === 'testnet' ? ' --testnet' : ''}`,
-      note: `The first collection after the grace period closes the window and pays 0 ${set.quoteSymbol} to the creator. After it, the creator receives 70% of pool fees. Anyone can preview that collection with --close-window.`,
+      note: `The first collection after the grace period closes the window and pays 0 ${quoteSymbol} to the creator. After it, the creator receives 70% of pool fees. Anyone can preview that collection with --close-window.`,
     }
   })
 }
@@ -758,11 +763,12 @@ function feeWindowOf(ctx, token, set) {
 /** gang info / status: the pool, the scheduled buy-back and the warning. `c`: curveOf's. Never throws. */
 export async function gangSwapView(ctx, token, c) {
   const quote = c.quote ?? ctx.wbnb
-  const base = same(quote, ctx.wbnb) ? { warning: PANCAKE_WARNING } : { quote: 'GANG', quoteAddress: quote }
+  const quoteSymbol = c.quoteSymbol || await gangSwapQuoteSymbol(ctx, quote)
+  const base = { warning: PANCAKE_WARNING, ...(!same(quote, ctx.wbnb) && { quote: quoteSymbol, quoteAddress: quote }) }
   if (!c.graduated) {
     try {
       const migrator = await gangSwapMigratorOf(ctx, token)
-      const { version, quoteSymbol } = gangSwapVersion(ctx, migrator, quote)
+      const { version } = gangSwapVersion(ctx, migrator, quote)
       return { graduatesTo: 'GangSwap', migrator, version, fee: feeRule(version, quoteSymbol), note: `on its curve; ${VENUE_LINE}, on the version fixed at create`, ...base }
     } catch (e) {
       return { graduatesTo: 'GangSwap', error: `could not read the token's GangSwap version (${e.message})`, retry: 'same command again', ...base }
@@ -793,8 +799,8 @@ export async function gangSwapView(ctx, token, c) {
       ...(fit?.env && { routerFromEnv: fit.router, routerVerified: false, routerNote: `${ROUTER_ENV[net]} names this router; it is not verified here (gang buy / gang sell check its code before they build anything)` }),
       ...(routerUnread && { routerUnread }),
       ...(!fit && !routerUnread && { routerNote: `no GangSwapRouter of this token's GangSwap version in this CLI version: gang buy / gang sell need one; ${UPDATE_CLI}` }),
-      poolFeePct: Number(FEE_BPS) / 100, fee: feeRule(set.version, set.quoteSymbol), ...(feeWindow && { feeWindow }),
-      liquidity: { ...shownLiquidity(s, set.quoteSymbol), note: `prices follow the effective reserves (real + virtual); only the real ${unit === 'Gang' ? 'GANG' : 'BNB'} can be paid out` },
+      poolFeePct: Number(FEE_BPS) / 100, fee: feeRule(set.version, quoteSymbol), ...(feeWindow && { feeWindow }),
+      liquidity: { ...shownLiquidity(s, set.quoteSymbol), note: `prices follow the effective reserves (real + virtual); only the real ${unit === 'Gang' ? quoteSymbol : 'BNB'} can be paid out` },
       buyBack: isZero(bPair) ? { error: 'the boost has no record of this token' } : {
         [`total${unit}`]: formatUnits(v, 18), [`spent${unit}`]: formatUnits(spent, 18), [`left${unit}`]: formatUnits(left, 18), finished: left === 0n,
         stepsPlanned: Number(BOOST_STEPS), stepCapPct: Number(BOOST_CAP_BPS) / 100,
@@ -831,14 +837,15 @@ export async function gangSwapSellQuote(ctx, token, pair, amount, quote = ctx.wb
     const out = await quoteOut(ctx, set.version, pair, amount, token, s.rt, s.rq)
     const debit = sellDebit(set.version, out)
     if (set.version === 'v2' && debit > s.real) return null
-    return { out, real: s.real, quotedWith: quotedWith(set.version, set.quoteSymbol), ...(set.version === 'v2' && { debit }) }
+    return { out, real: s.real, quotedWith: quotedWith(set.version, await gangSwapQuoteSymbol(ctx, quote)), ...(set.version === 'v2' && { debit }) }
   } catch { return null }
 }
 
 /** Buyer quote on the recorded pair, using the same route and fee as a trade. */
 export async function gangSwapBuyQuote(ctx, token, pair, quote, amount) {
   const router = await checkRouter(ctx, token, pair, quote)
-  const { version, quoteSymbol } = await gangSwapSet(ctx, token, quote)
+  const { version } = await gangSwapSet(ctx, token, quote)
+  const quoteSymbol = await gangSwapQuoteSymbol(ctx, quote)
   const s = await pairState(ctx, token, pair)
   const out = await quoteOut(ctx, version, pair, amount, quote, s.rq, s.rt)
   return { out, router, quotedWith: quotedWith(version, quoteSymbol) }
@@ -858,7 +865,7 @@ export async function gangSwapFeeOf(ctx, token, pair, quote = ctx.wbnb) {
     ])
     const share = feeWindow && feeWindow.state !== 'closed' ? 0n : bps
     const uncollected = (accrued * share) / BPS
-    return { fees, version, quoteSymbol: set.quoteSymbol, feeWindow, sharePct: Number(share) / 100, collected, uncollected, claimable: collected + uncollected }
+    return { fees, version, quoteSymbol: await gangSwapQuoteSymbol(ctx, quote), feeWindow, sharePct: Number(share) / 100, collected, uncollected, claimable: collected + uncollected }
   } catch (e) { throw rpcError('reading the GangSwap creator fee', e) }
 }
 
@@ -866,14 +873,15 @@ export async function gangSwapFeeOf(ctx, token, pair, quote = ctx.wbnb) {
 export async function gangSwapFeeView(ctx, token, { graduated, pair, quote = ctx.wbnb }, net = '') {
   try {
     if (!graduated) {
-      const { version, quoteSymbol } = gangSwapVersion(ctx, await gangSwapMigratorOf(ctx, token), quote)
-      return { version, claimable: '0', claimableRaw: '0', ...(quoteSymbol === 'GANG' && { quote: quoteSymbol, quoteAddress: quote }), note: `Pool fees start at graduation. ${feeRule(version, quoteSymbol)}` }
+      const { version } = gangSwapVersion(ctx, await gangSwapMigratorOf(ctx, token), quote)
+      const quoteSymbol = await gangSwapQuoteSymbol(ctx, quote)
+      return { version, claimable: '0', claimableRaw: '0', ...(!same(quote, ctx.wbnb) && { quote: quoteSymbol, quoteAddress: quote }), note: `Pool fees start at graduation. ${feeRule(version, quoteSymbol)}` }
     }
     const f = await gangSwapFeeOf(ctx, token, pair, quote)
     return {
       contract: f.fees, version: f.version, sharePct: f.sharePct, claimable: formatUnits(f.claimable, 18), claimableRaw: f.claimable.toString(),
       ...(f.feeWindow && { feeWindow: f.feeWindow }),
-      collected: formatUnits(f.collected, 18), uncollected: formatUnits(f.uncollected, 18), quote: f.quoteSymbol, ...(f.quoteSymbol === 'GANG' && { quoteAddress: quote }),
+      collected: formatUnits(f.collected, 18), uncollected: formatUnits(f.uncollected, 18), quote: f.quoteSymbol, ...(!same(quote, ctx.wbnb) && { quoteAddress: quote }),
       ...(f.claimable > 0n && { claim: `gang creator-fee --token ${token}${net} --claim --part pool (the creator only)` }),
       note: `${feeRule(f.version, f.quoteSymbol)} A claim collects the pair's accrued fees first.`,
     }
@@ -888,27 +896,40 @@ const testnetFlag = (ctx) => netOf(ctx) === 'testnet' ? ' --testnet' : ''
 
 /** One PancakeSwap leg, using the same router, funding and slippage checks as a pool trade priced through GANG. */
 export async function gangSwapQuoteConversion(ctx, { side, me, quote, token, amount, slippage }, io) {
+  const symbol = await gangSwapQuoteSymbol(ctx, quote)
+  const buying = side === 'buy'
   const result = await poolTrade(ctx, {
-    side, token: quote, quote: ctx.wbnb, me, amount, slippage, payBnb: side === 'buy', toBnb: side === 'sell',
+    side, token: quote, quote: ctx.wbnb, me, amount, slippage, payBnb: buying, toBnb: !buying, useQuoteSymbol: symbol,
   }, io)
   if (!result.success) return result
-  const next = side === 'buy'
+  const followUp = buying
     ? `gang buy --token ${token} --amount ${result.minTokensOut} --use-quote --from ${me} --slippage ${slippage}${testnetFlag(ctx)}${io.rawOnly ? ' --calldata' : ''}`
     : null
   return {
-    ...result, kind: 'gangswap', conversion: { targetToken: token, from: side === 'buy' ? 'BNB' : 'GANG', to: side === 'buy' ? 'GANG' : 'BNB', venue: 'pancakeswap' },
-    ...(next && { next, note: `${result.note}. After this swap lands, preview the token buy with the GANG received. Re-running --pay-bnb previews another BNB-to-GANG swap.` }),
+    ...result, kind: 'gangswap', quote: symbol, quoteAddress: quote,
+    conversion: { targetToken: token, from: buying ? 'BNB' : symbol, to: buying ? symbol : 'BNB', venue: 'pancakeswap' },
+    ...(followUp && {
+      converts: `BNB→GANG only; does not buy ${token}`,
+      ...(io.rawOnly ? { next: followUp } : { afterThisLands: followUp }),
+      note: `${result.note}. After this swap lands, preview the token buy with the ${symbol} received. Re-running --pay-bnb previews another BNB-to-GANG swap.`,
+    }),
   }
 }
 
+export const GANG_BNB_OUT_WARNING = 'The sell pays GANG. Receiving BNB requires a separate --convert-quote step.'
+
 export async function gangSwapBnbOut(ctx, token, quote, expect, me, slippage, rawOnly) {
-  const out = await pancakeQuote(ctx, expect, [quote, ctx.wbnb])
-  return {
-    bnbConversion: {
-      estimateBnb: formatUnits(out, 18),
-      next: `gang sell --token ${token} --to-bnb --convert-quote --amount <GANG received> --from ${me} --slippage ${slippage}${testnetFlag(ctx)}${rawOnly ? ' --calldata' : ''}`,
-      note: 'The sell pays GANG. After it lands, preview the separate PancakeSwap conversion using the actual GANG received.',
-    },
+  try {
+    const out = await pancakeQuote(ctx, expect, [quote, ctx.wbnb])
+    return {
+      bnbConversion: {
+        estimateBnb: formatUnits(out, 18),
+        next: `gang sell --token ${token} --to-bnb --convert-quote --amount <GANG received> --from ${me} --slippage ${slippage}${testnetFlag(ctx)}${rawOnly ? ' --calldata' : ''}`,
+        note: 'The sell pays GANG. After it lands, preview the separate PancakeSwap conversion using the actual GANG received.',
+      },
+    }
+  } catch (e) {
+    return { bnbConversion: { error: short(e) } }
   }
 }
 
@@ -949,9 +970,10 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
   const failOut = (o) => ({ success: false, ...base, venue: 'gangswap', ...o })
   const quote = p.quote ?? ctx.wbnb
   const router = await checkRouter(ctx, token, pair, quote)
-  const { version, quoteSymbol } = await gangSwapSet(ctx, token, quote)
-  const unit = quoteSymbol === 'WBNB' ? 'BNB' : quoteSymbol
-  if (quoteSymbol === 'GANG' && side === 'buy' && p.payBnb) {
+  const { version, quoteSymbol: quoteKey } = await gangSwapSet(ctx, token, quote)
+  const quoteSymbol = await gangSwapQuoteSymbol(ctx, quote)
+  const unit = quoteKey === 'WBNB' ? 'BNB' : quoteSymbol
+  if (quoteKey === 'GANG' && side === 'buy' && p.payBnb) {
     return gangSwapQuoteConversion(ctx, { side: 'buy', me, quote, token, amount: p.amount, slippage }, { rawOnly, summarize, revertOf })
   }
   const s = await pairState(ctx, token, pair)
@@ -972,7 +994,7 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
       if (native < amountIn + GAS_RESERVE) {
         return failOut({
           step: 'pool-buy', error: 'not enough BNB for this buy (native BNB must also cover gas)',
-          haveBnb: formatUnits(native, 18), needBnb: formatUnits(amountIn, 18), reserveForGas: formatUnits(GAS_RESERVE, 18), hint: 'add --use-quote to pay from WBNB instead',
+          haveBnb: formatUnits(native, 18), needBnb: formatUnits(amountIn, 18), reserveForGas: formatUnits(GAS_RESERVE, 18), hint: `add --use-quote to pay from ${quoteSymbol} instead`,
         })
       }
       call = { functionName: 'swapExactETHForTokens', args: [minOut, path, me, deadline] }
@@ -987,7 +1009,7 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
       // the amount the tx carries (--amount may have more decimals than 18)
       spend: formatUnits(amountIn, 18), payWith: p.payBnb ? 'BNB' : quoteSymbol, quote: quoteSymbol, path, poolFeePct: Number(FEE_BPS) / 100,
       expectTokens: formatUnits(expect, 18), minTokensOut: formatUnits(minOut, 18), slippagePct: slippage, deadline: Number(deadline),
-      version, quotedWith: quotedWith(version, quoteSymbol), ...size, liquidity: shownLiquidity(s, quoteSymbol),
+      version, quotedWith: quotedWith(version, quoteSymbol), ...size, liquidity: shownLiquidity(s, quoteKey),
       ...large(size.pctOfRealLiquidity, 'buy'),
       note: `The tokens go straight to ${me}. minTokensOut is the fee-inclusive quote reduced by --slippage.`,
     }
@@ -1013,27 +1035,32 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
     if (minOut === 0n) throw new PoolError('this sell would pay 0: raise --amount')
     const debit = sellDebit(version, expect)
     if (debit > s.real) {
-      return failOut({ step: 'pool-sell', error: `this sell requires ${formatUnits(debit, 18)} ${unit}${version === 'v2' ? ` including the ${quoteSymbol} fee` : ''}, more than the pool's real liquidity (${formatUnits(s.real, 18)} ${unit}): it can't be paid, so nothing is built`, liquidity: shownLiquidity(s, quoteSymbol) })
+      return failOut({ step: 'pool-sell', error: `this sell requires ${formatUnits(debit, 18)} ${unit}${version === 'v2' ? ` including the ${quoteSymbol} fee` : ''}, more than the pool's real liquidity (${formatUnits(s.real, 18)} ${unit}): it can't be paid, so nothing is built`, liquidity: shownLiquidity(s, quoteKey) })
     }
     const path = [token, quote]
-    call = { functionName: p.toBnb && quoteSymbol === 'WBNB' ? 'swapExactTokensForETH' : 'swapExactTokensForTokens', args: [amount, minOut, path, me, deadline] }
+    const convertToBnb = p.toBnb && quoteKey === 'GANG'
+    call = { functionName: p.toBnb && quoteKey === 'WBNB' ? 'swapExactTokensForETH' : 'swapExactTokensForTokens', args: [amount, minOut, path, me, deadline] }
     pull = { token, need: amount, sym: null, approveStep: 'approve' }
     const size = sizeOf(amount, s.rt, debit, s, version === 'v1')
+    const sizeWarning = large(size.pctOfRealLiquidity, 'sell')
     fields = {
       step: 'pool-sell', venue: 'gangswap', via: 'gangswap-router', router, pair, function: call.functionName,
-      amount: formatUnits(amount, 18), receive: p.toBnb && quoteSymbol === 'WBNB' ? 'BNB' : quoteSymbol, quote: quoteSymbol, path, poolFeePct: Number(FEE_BPS) / 100,
+      amount: formatUnits(amount, 18), receive: p.toBnb ? (convertToBnb ? 'GANG' : 'BNB') : quoteSymbol, quote: quoteSymbol, path, poolFeePct: Number(FEE_BPS) / 100,
       expectOut: formatUnits(expect, 18), minOut: formatUnits(minOut, 18), slippagePct: slippage, deadline: Number(deadline),
-      version, quotedWith: quotedWith(version, quoteSymbol), ...size, liquidity: shownLiquidity(s, quoteSymbol), ...guard?.info,
+      version, quotedWith: quotedWith(version, quoteSymbol), ...size, liquidity: shownLiquidity(s, quoteKey), ...guard?.info,
       ...(version === 'v2' && { poolQuoteOut: formatUnits(debit, 18), poolFeeQuote: formatUnits(debit - expect, 18) }),
-      ...large(size.pctOfRealLiquidity, 'sell'),
-      ...(p.toBnb && quoteSymbol === 'GANG' && await gangSwapBnbOut(ctx, token, quote, expect, me, slippage, rawOnly)),
+      ...sizeWarning,
+      ...(convertToBnb && {
+        warning: [GANG_BNB_OUT_WARNING, sizeWarning.warning].filter(Boolean).join(' '),
+        ...await gangSwapBnbOut(ctx, token, quote, expect, me, slippage, rawOnly),
+      }),
       note: `minOut is the fee-inclusive quote reduced by --slippage. The pool can only pay out its real ${unit}.`,
     }
   }
   const swap = { from: me, to: router, data: encodeFunctionData({ abi: GANGSWAP_ROUTER_ABI, ...call }), value }
   const pre = pull ? await fundingOf(ctx, { me, ...pull, spender: router }) : { steps: [] }
   if (pre.error) return failOut({ step: fields.step, ...pre.error })
-  const extra = { chainId: Number(ctx.chainId), token, ...base, ...(quoteSymbol === 'GANG' && { quote: quoteSymbol, quoteAddress: quote }) }
+  const extra = { chainId: Number(ctx.chainId), token, ...base, ...(!same(quote, ctx.wbnb) && { quote: quoteSymbol, quoteAddress: quote }) }
 
   if (pre.steps.length) {
     if (rawOnly) {
@@ -1046,6 +1073,7 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
     const first = pre.steps[0]
     return step(ctx, first.tx, {
       ...extra, venue: 'gangswap', version, ...first.meta, next: fields.step, ...(fields.warning && { warning: fields.warning }),
+      ...(fields.bnbConversion && { receive: fields.receive, bnbConversion: fields.bnbConversion }),
       then: { function: fields.function, ...(side === 'buy' ? { spend: fields.spend, minTokensOut: fields.minTokensOut } : { amount: fields.amount, minOut: fields.minOut }) },
       note: `${first.meta.note ? `${first.meta.note}. ` : ''}after executing, re-run the same command for the ${pre.steps.length > 1 ? 'next step' : fields.step}`,
     }, false, summarize)

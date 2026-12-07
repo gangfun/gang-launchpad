@@ -32,7 +32,7 @@
 
 曲线无税，交易收取 1% 的计价币手续费。毕业时启动定时回购并销毁。v2 交易对买卖都收取 1% 的计价币手续费。回购期间、最后一步后的 60 秒内及此后的首次归集，手续费全归平台。之后归集按 70% 归创建者、30% 归平台分配。v1 交易对买入时收取 1% WBNB 手续费，70% 归创建者、30% 归平台，卖出时收取 1% 代币手续费并销毁。
 
-`gang info` 和 `gang status` 显示计价币、毕业目标和手续费规则。`gang quote --token <地址> --amount <数额>` 只读查询曲线或池子的买入报价。毕业后走代币自己的 GangSwapRouter。WBNB 计价默认付 BNB，`--use-quote` 付 WBNB；卖出得 WBNB，`--to-bnb` 得 BNB。GANG 计价的买卖均以 GANG 结算。`--pay-bnb` 先预览独立的 BNB 换 GANG 交易，到账后按预览中的下一条命令用 GANG 买币。`--to-bnb` 卖出时先预览以 GANG 结算的卖出，然后按实际收到的 GANG 单独预览换 BNB（`--to-bnb --convert-quote --amount <收到的 GANG>`）。
+`gang info` 和 `gang status` 显示计价币、毕业目标和手续费规则。`gang quote --token <地址> --amount <数额>` 只读查询曲线或池子的买入报价。毕业后走代币自己的 GangSwapRouter。WBNB 计价默认付 BNB，`--use-quote` 付 WBNB；卖出得 WBNB，`--to-bnb` 得 BNB。GANG 计价的买卖均以 GANG 结算。`--pay-bnb` 先预览独立的 BNB 换 GANG 交易，到账后按预览中的 `afterThisLands` 命令用 GANG 买币（`--calldata` 时为 `next`）。`--to-bnb` 卖出时先预览以 GANG 结算的卖出，然后按实际收到的 GANG 单独预览换 BNB（`--to-bnb --convert-quote --amount <收到的 GANG>`）。
 
 `gang creator-fee --claim [--part curve|pool]` 以代币的计价币领取，曲线和池子分别一笔。v2 宽限期过后，任何人可用 `gang creator-fee --close-window` 预览关闭窗口的归集。该次归集给创建者的金额为 0。
 

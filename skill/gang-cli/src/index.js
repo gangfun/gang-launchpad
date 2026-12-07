@@ -739,7 +739,7 @@ GANGSWAP (an optional graduation venue on GangLaunchpad 3.0):
                                          default, --use-quote pays WBNB. Sells pay WBNB, or BNB with --to-bnb.
                                          GANG: trades pay and receive GANG. --pay-bnb previews a separate BNB → GANG swap
                                          first. --to-bnb shows a separate GANG → BNB conversion after the sell. Follow the
-                                         preview's next command with the GANG received.
+                                         preview’s follow-up command with the GANG received.
 
 GRADUATION REWARD (冲毕业奖励, GangLaunchpad 3.0, 0.42.0+; open on BSC mainnet and testnet; the pad says whether it is open):
   gang create … --grad-reward <seed> [--gr-min-buy <amount>] [--gr-entries <1-20>] [--gr-last <0-50>] [--gr-refund-days <30-180>]
@@ -1148,6 +1148,7 @@ function padNotes(kind, sub, pre = {}) {
     },
     skipped: (follow) => ({ ...noteSkipped(note), ...followSkipped(follow) }),
     pool: note ? { agentNote: POOL_NO_NOTE } : {},
+    conversion: note ? { agentNote: { ...NO_NOTE, hint: `${NO_NOTE.hint} Add it to the token buy after the conversion lands.` } } : {},
   }
 }
 

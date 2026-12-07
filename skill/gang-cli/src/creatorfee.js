@@ -387,7 +387,7 @@ export async function runCreatorFee({ opt, flag, out, fail, summarize }) {
     const amount = f.version === 'v2' ? simulated.result : f.claimable
     if (f.version === 'v2' && amount === 0n) return { success: true, part: 'pool', amount: '0', quote: pool.quote, note: f.feeWindow?.note ?? `The simulated pool claim returned 0 ${pool.quote}.` }
     return step(ctx, { from: me, to: f.fees, data: encodeFunctionData({ abi: GANGSWAP_FEES_ABI, functionName: 'claim', args }) }, {
-      step: 'claim-gangswap-fee', part: 'pool', chainId, token, symbol, kind, padGen: view.padGen, contract: f.fees, version: f.version, amount: formatUnits(amount, 18), quote: pool.quote, ...(pool.quote === 'GANG' && { quoteAddress: quote }),
+      step: 'claim-gangswap-fee', part: 'pool', chainId, token, symbol, kind, padGen: view.padGen, contract: f.fees, version: f.version, amount: formatUnits(amount, 18), quote: pool.quote, ...(pool.quoteAddress && { quoteAddress: quote }),
       to, ...(!same(to, me) && { toNote: `the fee goes to --to, not to this wallet${payOut ? `: --to is a module (${toType}); ${warning ? `${warning}. ` : ''}${payOut}` : ''}` }),
       ...(warning && { warning }), ...toUnchecked, ...others,
       note: `Collects the pair's accrued fees, then pays the creator's share in ${pool.quote}. ${pool.note}`,
@@ -396,7 +396,7 @@ export async function runCreatorFee({ opt, flag, out, fail, summarize }) {
   if (!curveDue) return out(await poolStep())
   const curve = step(ctx, { from: me, to: ctx.pad, data }, {
     step: 'claim-creator-fee', ...(gs && { part: 'curve', kind }), chainId, token, symbol, padGen: view.padGen, amount: view.creatorFee.claimable,
-    ...(pool?.quote === 'GANG' && { quote: 'GANG', quoteAddress: quote }),
+    ...(pool?.quoteAddress && { quote: pool.quote, quoteAddress: quote }),
     to, ...(!same(to, me) && { toNote: `the fee goes to --to, not to this wallet${payOut ? `: --to is a module (${toType}); ${warning ? `${warning}. ` : ''}${payOut}` : ''}` }),
     ...(warning && { warning }), ...toUnchecked,
     ...(poolDue && !rawOnly && { alsoClaimable: { part: 'pool', amount: pool.claimable, quote: pool.quote, then: `gang creator-fee --token ${token}${net} --claim --part pool${flag('to') ? ` --to ${to}` : ''}` } }),

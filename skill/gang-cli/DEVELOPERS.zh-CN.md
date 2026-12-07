@@ -117,7 +117,9 @@ deadline, mustCount)`。通过 PancakeSwap 路由、聚合器或 GangRouter 的�
 ### GangSwap 币（0.53.0+）
 
 GangSwap 是 GangLaunchpad 3.0 的可选毕业场所。GangSwap 曲线的 `kindOf` 是 `4`，毕业后
-`getTokenInfo` 的状态是 `4`。用 `curves(token)` 或 `getTokenInfo` 读取计价币地址。
+`getTokenInfo` 的状态是 `4`。状态 `1` 表示曲线，不能把其它状态一律路由到 PancakeSwap。
+GangSwap 代币的 PancakeSwap 池子是别人建的，不是毕业时创建的。用 `curves(token)` 或
+`getTokenInfo` 读取计价币地址。
 
 - CLI 部署表按网络和计价币索引。GANG 已填测试网，主网项为空。每个代币固定使用创建时的
   `gangSwapMigratorOf(token)`。migrator 指向 factory 和回购合约，factory 指向手续费合约。
@@ -128,8 +130,13 @@ GangSwap 是 GangLaunchpad 3.0 的可选毕业场所。GangSwap 曲线的 `kindO
   `QuoteRegistry.graduationAmount(quote)` 大于零。预览后 migrator 变更会回滚 `GangSwapVersionChanged(current)`。
 - 创建可套用 `createWithSalt` 和 `createWithAgentWindow`。奖励种子钱以曲线计价币支付，先授权 pad，
   创建时扣款。`carryBps`、`promoteBps`、`promoteWindow` 必须为零。
+  用空配置和实际使用的创建包装调用探测该计价币的奖励入口。`BadGradConfig()` 表示入口可用，
+  `GradNotOpen()` 表示奖励关闭，包装调用拒绝表示不支持该调用形式。只有确认节点能返回回滚数据
+  （例如 `claimGradReward(address(0))` 返回 `NotGradState()`）后，才把无数据的回滚认定为不支持。
 - v2 买卖均收取 1% 的计价币手续费。按输入量报价用 `getAmountOut(amountIn, tokenIn)`。
-  `getReserves()` 包含 `virtualReserve()`。卖方净到账 `n` 时，从真实计价储备支付
+  按输出量报价用交易对的 `getAmountIn(amountOut, tokenOut)`。`getReserves()` 包含 `virtualReserve()`。
+  计价币侧的输入量按该计价币的 `balanceOf(pair) - quoteBalanceBase()` 计算，不按储备计算。
+  卖方净到账 `n` 时，从真实计价储备支付
   `n + ceil(n / 99)`。
 - GANG router 的 `WETH()` 是 GANG，买卖均用 `swapExactTokensForTokens`。
   原生 BNB 的兑换单独走现有 GangRouter 的 PancakeSwap 池交易路径。
