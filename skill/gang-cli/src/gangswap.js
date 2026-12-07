@@ -54,7 +54,12 @@ export const GANGSWAP_VERSIONS = {
       ...V2_BUILD, migrator: '0xAEFD8822DB56D81d809f693678f4Dfc929175b12', factory: '0x9FAE6b2e1E8c2D6dDCfB5aC0fcA355d9d4D85778',
       router: '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb', fees: '0xF26a127b7ae75F9cFb1fb76E8BfD31E8d96edC84', boost: '0xAb952B1dc9c9A49d4e4e1B19de475737F1103cb6',
     },
-  ], GANG: [] }, // Fill GANG when the mainnet set is deployed.
+  ], GANG: [
+    {
+      ...V2_BUILD, migrator: '0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C', factory: '0x1680eF4f7626F4EE8bEF67d5977da82993251484',
+      router: '0x259eeEBA195d0d28F76AE42Cc43f62C761739574', fees: '0x8392D62A9a26f29E4098E6241d04A7002C964b1a', boost: '0x39B0a809a84F80D7Dd1ac3074b493FC96e0Afc5c',
+    },
+  ] },
   testnet: { WBNB: [
     {
       ...V1_BUILD, migrator: '0x1B942d7eA4B9C2229e6776150d989ab1E6aDD36A', factory: '0x90aF66E555E8C90fFFd0780cF4ca56A8313CEA36',

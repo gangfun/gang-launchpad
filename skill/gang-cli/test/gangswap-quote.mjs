@@ -16,8 +16,9 @@ test('GangSwap deployments are scoped to the network and quote', async () => {
   assert.equal(gangSwapVersion(testnet, wbnb.migrator, testnet.wbnb).router, wbnb.router)
   assert.throws(() => gangSwapVersion(testnet, gang.migrator, testnet.wbnb), /unknown GangSwap version/)
   assert.throws(() => gangSwapVersion(testnet, wbnb.migrator, GANG_QUOTE.testnet), /unknown GangSwap version/)
-  assert.equal(GANGSWAP_VERSIONS.mainnet.GANG.length, 0)
-  assert.match((await gangSwapSupport(mainnet, GANG_QUOTE.mainnet)).why, /not open on mainnet/)
+  assert.deepEqual(GANGSWAP_VERSIONS.mainnet.GANG.map((v) => v.migrator), ['0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C'])
+  const closed = { ...mainnet, read: async (_at, _abi, fn) => ({ gangSwapMigratorFor: zeroAddress })[fn] }
+  assert.match((await gangSwapSupport(closed, GANG_QUOTE.mainnet)).why, /not open on mainnet/)
   const reads = []
   const ctx = { ...testnet, read: async (_at, _abi, fn, args) => {
     reads.push([fn, args])

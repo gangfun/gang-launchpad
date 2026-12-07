@@ -121,7 +121,7 @@ GangSwap 是 GangLaunchpad 3.0 的可选毕业场所。GangSwap 曲线的 `kindO
 GangSwap 代币的 PancakeSwap 池子是别人建的，不是毕业时创建的。用 `curves(token)` 或
 `getTokenInfo` 读取计价币地址。
 
-- CLI 部署表按网络和计价币索引。GANG 已填测试网，主网项为空。每个代币固定使用创建时的
+- CLI 部署表按网络和计价币索引。GANG 在 BSC 主网和测试网各有一套。每个代币固定使用创建时的
   `gangSwapMigratorOf(token)`。migrator 指向 factory 和回购合约，factory 指向手续费合约。
   `venue.version` 是 migrator 地址。
 - WBNB 使用 `createGangSwap` / `createGangSwapWithGradReward`，migrator 读 `gangSwapMigrator()`。

@@ -79,7 +79,7 @@ const GS2 = lc(t(0x9b5)), ROUTER2 = lc(t(0x5b9)), PAIR2 = lc(t(0xda2))
 const V1 = { ...LIVE_V1, router: ROUTER }, V2 = { ...LIVE_V2, router: ROUTER2 }
 
 assert.deepEqual(Object.values(G.GANGSWAP_VERSIONS).map((sets) => sets.WBNB.map((v) => v.version)), [['v1', 'v2'], ['v1', 'v2']])
-assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D', LIVE_GANG.router], ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb']])
+assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D', LIVE_GANG.router], ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb', '0x259eeEBA195d0d28F76AE42Cc43f62C761739574']])
 const PINNED = lc(LIVE_V1.router) // what a CLI process started here has: another factory's router on the fake node
 const F3 = lc(t(0xfa3)), M3 = lc(t(0x336)), B3 = lc(t(0xb03)), E3 = lc(t(0xfe3))
 const setTestRouters = (...sets) => {
@@ -88,6 +88,7 @@ const setTestRouters = (...sets) => {
 setTestRouters()
 G.GANGSWAP_VERSIONS.mainnet.WBNB.length = 0
 G.GANGSWAP_VERSIONS.testnet.GANG.length = 0
+G.GANGSWAP_VERSIONS.mainnet.GANG.length = 0
 
 // ---------------------------------------------------------------- pure
 assert.equal(GANGSWAP_KIND, 4)
@@ -2305,6 +2306,7 @@ esac
       assert.equal(world.uploads, undefined)
     }
     await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
+    world = { ...fresh(), gang: true, gangMigrator: zeroAddress } // the mainnet pad has GANG closed
     const mainnet = await cli(['create', '--name', 'G', '--symbol', 'GSW', '--venue', 'gangswap', '--quote', 'GANG', '--calldata'])
     assert.equal(mainnet.error, 'GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet')
   })

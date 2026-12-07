@@ -124,7 +124,7 @@ GangSwap is an optional graduation venue on GangLaunchpad 3.0. A GangSwap curve 
 PancakeSwap is a routing bug. A PancakeSwap pool for a GangSwap token was made by someone else, not by its
 graduation. Read the quote address from `curves(token)` or `getTokenInfo`.
 
-- The CLI deployment table is keyed by network and quote. GANG has a testnet set and an empty mainnet entry.
+- The CLI deployment table is keyed by network and quote. GANG has a set on BSC mainnet and one on the testnet.
   Each token keeps `gangSwapMigratorOf(token)` from creation. The migrator names its factory and boost, and the
   factory names the fees contract. `venue.version` is the migrator address.
 - WBNB uses `createGangSwap` / `createGangSwapWithGradReward` with `gangSwapMigrator()`. GANG uses
