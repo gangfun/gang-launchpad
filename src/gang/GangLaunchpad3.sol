@@ -46,8 +46,7 @@ import {Pad3GangSwapStore} from "./Pad3GangSwapStore.sol";
 ///         - 打新 (kindOf 2): 10,000 equal shares at one fixed price both ways; the last share launches the pair; each
 ///           sale snapshots its rules (cap, gate, fees, hold line) at create.
 ///         - 铸币飞轮 (kindOf 3): Pad3FlyModule's.
-///         - GangSwap curve (kindOf 4, docs/SPEC-GANGSWAP-2026-11-22.md): kind 1's curve (WBNB, untaxed, no modules;
-///           Pad3Module.createGangSwap) graduating into a GangSwap pair instead of Pancake V2. Every curve path here
+///         - GangSwap curve (kindOf 4, docs/SPEC-GANGSWAP-2026-11-22.md): kind 1's untaxed curve (Pad3GangSwapModule) graduating into a GangSwap pair instead of Pancake V2. Every curve path here
 ///           takes it as kind 1 (`_isCurve`); after graduation `getTokenInfo` reports STATUS_GANGSWAP.
 /// @dev Upgrades: the ProxyAdmin (created by the proxy) is owned by the platform Safe, no timelock
 ///      (SPEC-GANG-LAUNCHPAD-3 §1, §6). The seven dependencies are implementation immutables (as 2.0, same gas per

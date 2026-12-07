@@ -120,10 +120,10 @@ contract GangSwapTestnetAcceptance is Script {
         vm.startBroadcast(pk);
         _stack();
         (IAccMigrator a, address ra) = _gangSwap();
-        m.setGangSwapMigrator(address(a));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(a));
         address ta = _create("GangSwap Test A", "GSTA", address(a));
         (IAccMigrator b, address rb) = _gangSwap();
-        m.setGangSwapMigrator(address(b));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(b));
         vm.stopBroadcast();
 
         // simulated (rolled back: the prank would use up one of the broadcaster's nonces)
@@ -145,7 +145,10 @@ contract GangSwapTestnetAcceptance is Script {
         WindowTestTrader trader = new WindowTestTrader();
         vm.stopBroadcast();
 
-        if (m.gangSwapMigratorOf(ta) != address(a) || m.gangSwapMigratorOf(tb) != address(b)) revert Check("versions");
+        if (
+            IGangSwapPad(address(m)).gangSwapMigratorOf(ta) != address(a)
+                || IGangSwapPad(address(m)).gangSwapMigratorOf(tb) != address(b)
+        ) revert Check("versions");
         if (p.kindOf(ta) != 4 || p.kindOf(tb) != 4) revert Check("kind 4");
         console.log("PAD", address(p));
         console.log("MOCK_WBNB", address(w));
@@ -181,8 +184,8 @@ contract GangSwapTestnetAcceptance is Script {
         );
         MintTokenDeployer flyTd = new MintTokenDeployer(dev);
         FlywheelTaxHandler flyH = new FlywheelTaxHandler(dev, address(div), address(bucket), address(0));
-        // creates from here: vault core, fly module, grad module, Pad3Module, implementation, proxy
-        address predicted = vm.computeCreateAddress(dev, vm.getNonce(dev) + 5);
+        // The vault core binds to the proxy deployed after the modules and implementation.
+        address predicted = vm.computeCreateAddress(dev, vm.getNonce(dev) + Pad3Impl.FRESH_PROXY_OFFSET);
         Pad3FlyVaultCore core = new Pad3FlyVaultCore(address(div), predicted);
         address impl = Pad3Impl.deploy(
             Pad3Impl.Deps(
@@ -339,7 +342,7 @@ contract GangSwapTestnetAcceptance is Script {
 
     // ---------------------------------------------------------------- phase 4
     function _realPad() internal {
-        address mig = m.gangSwapMigrator();
+        address mig = IGangSwapPad(address(m)).gangSwapMigrator();
         if (mig == address(0)) revert Check("not open");
         Pad3VanityDeployer f = Pad3VanityDeployer(m.vanityDeployer());
         bytes32 hash = f.tokenInitCodeHash("GangSwap Testnet", "GSTN", "", address(0), 0, 0, false);
@@ -351,7 +354,9 @@ contract GangSwapTestnetAcceptance is Script {
         IERC20(t).approve(address(p), out / 2);
         uint256 back = p.sell(t, out / 2, 0);
         vm.stopBroadcast();
-        if (t != expected || p.kindOf(t) != 4 || m.gangSwapMigratorOf(t) != mig) revert Check("token");
+        if (t != expected || p.kindOf(t) != 4 || IGangSwapPad(address(m)).gangSwapMigratorOf(t) != mig) {
+            revert Check("token");
+        }
         (uint8 st,,, uint256 fee,) = p.getTokenInfo(t);
         if (st != 1 || fee != 100 || out == 0 || back == 0) revert Check("curve");
         console.log("token", t);

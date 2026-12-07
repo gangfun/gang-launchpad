@@ -126,11 +126,15 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         if (n < Pad3ArenaStore.MIN_SIDES || n > Pad3ArenaStore.MAX_SIDES) revert BadArenaParams();
         if (
             params.duration != 0
-                && (params.duration < Pad3ArenaStore.MIN_DURATION || params.duration > Pad3ArenaStore.MAX_DURATION)
+                && (params.duration < Pad3ArenaStore.MIN_CLOSE_COUNTDOWN
+                    || params.duration > Pad3ArenaStore.MAX_DURATION)
         ) revert BadArenaParams();
         if (
-            params.overtimeWindow > Pad3ArenaStore.MAX_OVERTIME_WINDOW
+            params.overtimeWindow < Pad3ArenaStore.MIN_OVERTIME_WINDOW
+                || params.overtimeWindow > Pad3ArenaStore.MAX_OVERTIME_WINDOW
+                || params.overtimeStep < Pad3ArenaStore.MIN_OVERTIME_STEP
                 || params.overtimeStep > Pad3ArenaStore.MAX_OVERTIME_STEP
+                || params.maxOvertimes < Pad3ArenaStore.MIN_OVERTIMES
                 || params.maxOvertimes > Pad3ArenaStore.MAX_OVERTIMES
                 || params.deserterFeeBps > Pad3ArenaStore.MAX_DESERTER_FEE_BPS
         ) revert BadArenaParams();
@@ -142,14 +146,11 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         ) revert BadArenaParams();
         if (params.seedAmount % n != 0) revert BadArenaParams();
 
-        bool taxed = params.buyTaxBps != 0 || params.sellTaxBps != 0;
-        if (taxed) {
-            if (
-                params.buyTaxBps < CurveLogic3.MIN_TAX_BPS || params.buyTaxBps > CurveLogic3.MAX_TAX_BPS
-                    || params.sellTaxBps < CurveLogic3.MIN_TAX_BPS || params.sellTaxBps > CurveLogic3.MAX_TAX_BPS
-            ) revert BadArenaParams();
-            if (l.handlerAdmin == address(0) || l.buybackFactory == address(0)) revert BadOverflowModule();
-        }
+        if (
+            params.buyTaxBps < CurveLogic3.MIN_TAX_BPS || params.buyTaxBps > CurveLogic3.MAX_TAX_BPS
+                || params.sellTaxBps < CurveLogic3.MIN_TAX_BPS || params.sellTaxBps > CurveLogic3.MAX_TAX_BPS
+        ) revert BadArenaParams();
+        if (l.handlerAdmin == address(0) || l.buybackFactory == address(0)) revert BadOverflowModule();
 
         address quote = params.quote == address(0) ? wbnb : params.quote;
         _pullSeed(quote, params.seedAmount);
@@ -180,17 +181,10 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         for (uint256 i; i < n; i++) {
             ArenaSideInput calldata s = sides[i];
             address mod = s.overflowModule;
-            if (taxed) {
-                _checkOverflowModule(l, mod, sides, i);
-            } else if (mod != address(0)) {
-                revert BadOverflowModule();
-            }
+            _checkOverflowModule(l, mod, sides, i);
 
-            TaxConfig memory tax = taxed
-                ? TaxConfig({
-                    buyTaxBps: params.buyTaxBps, sellTaxBps: params.sellTaxBps, dividendBps: 0, recipient: mod
-                })
-                : TaxConfig({buyTaxBps: 0, sellTaxBps: 0, dividendBps: 0, recipient: address(0)});
+            TaxConfig memory tax =
+                TaxConfig({buyTaxBps: params.buyTaxBps, sellTaxBps: params.sellTaxBps, dividendBps: 0, recipient: mod});
 
             address tok = CurveLogic3.create(
                 _config,
@@ -219,10 +213,8 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
                 emit IGangAgentWindow.AgentWindowSet(tok, openAt);
             }
 
-            if (mod != address(0)) {
-                IArenaBuyback(mod).bind(tok);
-                l.overflowModule[tok] = mod;
-            }
+            IArenaBuyback(mod).bind(tok);
+            l.overflowModule[tok] = mod;
 
             a.tokens[i] = tok;
             a.captains[i] = s.captain;
@@ -239,9 +231,7 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
     }
 
     // ---------------------------------------------------------------- ops close for open-ended arenas
-    /// @notice For an open-ended campaign arena (`endAt == 0`), the arena creator or pad owner can trigger closure
-    ///         immediately (`countdownSeconds == 0`) or start a final sprint countdown (up to `MAX_DURATION`).
-    ///         Cannot shorten a timed arena whose `endAt` is already fixed.
+    /// @inheritdoc IGangArena
     function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds) external {
         Pad3ArenaStore.Arena storage a = Pad3ArenaStore.layout().arenaOfId[arenaId];
         if (a.state == Pad3ArenaStore.STATE_NONE) revert ArenaNotFound();
@@ -249,7 +239,10 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
             revert BadArenaParams();
         }
         if (msg.sender != owner() && msg.sender != a.creator) revert NotArenaCurator();
-        if (countdownSeconds > Pad3ArenaStore.MAX_DURATION) revert BadArenaParams();
+        if (
+            countdownSeconds < Pad3ArenaStore.MIN_CLOSE_COUNTDOWN || countdownSeconds < a.overtimeWindow
+                || countdownSeconds > Pad3ArenaStore.MAX_DURATION
+        ) revert BadArenaParams();
 
         uint40 endAt = uint40(block.timestamp + countdownSeconds);
         a.endAt = endAt;
@@ -261,8 +254,7 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
         Pad3ArenaStore.Layout storage l = Pad3ArenaStore.layout();
         Pad3ArenaStore.Arena storage a = l.arenaOfId[arenaId];
         if (a.state == Pad3ArenaStore.STATE_NONE) revert ArenaNotFound();
-        if (a.state != Pad3ArenaStore.STATE_ACTIVE) revert ArenaNotSettleable();
-        if (a.winner == address(0) && (a.endAt == 0 || block.timestamp < a.endAt)) revert ArenaNotSettleable();
+        if (!_canSettle(a)) revert ArenaNotSettleable();
 
         address winner = a.winner;
         if (winner == address(0)) {
@@ -418,7 +410,8 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
             quote: a.quote,
             winner: a.winner,
             leader: a.leader,
-            leaderReachedAt: a.leaderReachedAt
+            leaderReachedAt: a.leaderReachedAt,
+            lastScoreChangeAt: a.lastScoreChangeAt
         });
     }
 
@@ -488,8 +481,11 @@ contract Pad3ArenaModule is IGangLaunchpad, IGangArena, Ownable2Step, Reentrancy
     }
 
     function canSettleArena(uint64 arenaId) external view returns (bool) {
-        Pad3ArenaStore.Arena storage a = Pad3ArenaStore.layout().arenaOfId[arenaId];
-        return a.state == Pad3ArenaStore.STATE_ACTIVE
+        return _canSettle(Pad3ArenaStore.layout().arenaOfId[arenaId]);
+    }
+
+    function _canSettle(Pad3ArenaStore.Arena storage a) private view returns (bool) {
+        return a.state == Pad3ArenaStore.STATE_ACTIVE && block.timestamp > a.lastScoreChangeAt
             && (a.winner != address(0) || (a.endAt != 0 && block.timestamp >= a.endAt));
     }
 

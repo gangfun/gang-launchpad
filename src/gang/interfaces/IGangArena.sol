@@ -3,12 +3,12 @@ pragma solidity 0.8.28;
 
 /// @title IGangArena — GangLaunchpad 3.0's AI Arena / Token Battle Royale (Pad3ArenaModule)
 /// @notice 2–4 competing curve tokens battle either in open-ended campaign mode (`duration == 0`, ending on first
-///         graduation KO or when ops/creator calls `scheduleArenaEnd`) or over a flexible timed window up to 30 days
-///         (with anti-snipe overtime on late lead changes and a 2% deserter sell fee that stays in each side's bonus
-///         pool). At KO or countdown expiry, `settleArena` locks losers permanently, injects 60% of losers' quote (+
-///         winner's bonus pool) into the winner via curve buy-and-burn to `0xdead` (with overflow routed to the winner's
-///         100% buyback-burn splitter so outer-pool buys are TWAP-chunked and MEV-safe), locks 30% for permanent pro-rata
-///         loser refunds, and sends 10% to ecosystem buyback + next-arena seed vault.
+///         graduation KO or after a scheduled countdown) or over a timed window of 10 minutes to 30 days.
+///         Buys and sells can trigger overtime by changing the leader within the overtime window. Each side binds
+///         a 100% buyback-burn splitter. After KO or expiry and after the last score change, settlement locks losers,
+///         applies 60% of losers' quote plus the winner's bonus pool to a winner curve buy-and-burn, locks 30% for
+///         loser refunds, and allocates 10% to the platform and seed vault. The winner's splitter receives any
+///         overflow if it is still bound to the winner and set to 100% buyback.
 interface IGangArena {
     struct ArenaSideInput {
         string name;
@@ -53,6 +53,7 @@ interface IGangArena {
         address winner;
         address leader;
         uint40 leaderReachedAt;
+        uint40 lastScoreChangeAt;
     }
 
     struct SideView {
@@ -119,7 +120,10 @@ interface IGangArena {
         payable
         returns (uint64 arenaId, address[] memory tokens);
 
+    /// @notice The arena creator or pad owner can set the end of an open-ended arena once. The countdown must be
+    ///         at least 10 minutes and at least the arena's overtime window, and cannot exceed 30 days.
     function scheduleArenaEnd(uint64 arenaId, uint32 countdownSeconds) external;
+    /// @notice Settle after a KO or at expiry, strictly after the timestamp of the last score change.
     function settleArena(uint64 arenaId) external;
     function claimLoserRefund(address loserToken) external returns (uint256 payout);
 

@@ -90,7 +90,7 @@ contract Pad3GangSwapGradForkTest is Test {
         else vm.createSelectFork(rpc, forkBlock);
         emit log_named_uint("fork block", block.number);
 
-        mig = m.gangSwapMigrator();
+        mig = IGangSwapPad(address(m)).gangSwapMigrator();
         assertTrue(mig != address(0), "GangSwap is open on mainnet");
         (bool open,, address factory) = g.gradRewardDeps();
         assertTrue(open, "the graduation reward is open on mainnet");
@@ -135,7 +135,7 @@ contract Pad3GangSwapGradForkTest is Test {
         assertTrue(g.gradReward(doneR).settled);
         _claim(doneR, _lastBut(doneR, doneLast));
         // what the upgrade leaves alone
-        assertEq(m.gangSwapMigrator(), mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), mig);
         (bool open2,, address factory2) = g.gradRewardDeps();
         assertTrue(open2 && factory2 == factory);
         assertEq(p.owner(), M.OWNER_SAFE);
@@ -261,7 +261,7 @@ contract Pad3GangSwapGradForkTest is Test {
             tb,
             p.kindOf(t),
             p.creatorFeeOf(t),
-            m.gangSwapMigratorOf(t),
+            IGangSwapPad(address(m)).gangSwapMigratorOf(t),
             IGangAgentWindow(PAD3).agentOpenAt(t)
         );
     }
@@ -286,7 +286,7 @@ contract Pad3GangSwapGradForkTest is Test {
         emit log_named_uint("create gas (window + salt + reward)", gas0 - gasleft());
         assertEq(t, expected);
         assertEq(p.kindOf(t), 4);
-        assertEq(m.gangSwapMigratorOf(t), mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t), mig);
         assertEq(devBefore - wbnb.balanceOf(dev), SEED);
         assertEq(wbnb.balanceOf(PAD3) - padBefore, SEED);
         assertEq(g.gradReward(t).pot, SEED);

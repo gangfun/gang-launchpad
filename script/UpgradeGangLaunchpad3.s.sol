@@ -847,10 +847,14 @@ contract UpgradeGangLaunchpad3 is DeployGangLaunchpad3 {
     ///      closed pad would compare as unchanged), and a token is kind 4 exactly when it has a GangSwap migrator (a kind-4
     ///      token without one would graduate into a Pancake V2 pair).
     function _checkGangSwap(GangLaunchpad3 p) internal view {
-        (bool served,) = _gangSwapOpen(p);
+        (bool served, address migrator) = _gangSwapOpen(p);
         (bool ok, bytes memory ret) =
             address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapMigratorOf, (address(p))));
         if (!served || !ok || ret.length != 32) revert WiringCheck("upgrade: GangSwap not served");
+        (ok, ret) = address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapMigratorFor, (p.wbnb())));
+        if (!ok || ret.length != 32 || abi.decode(ret, (address)) != migrator) {
+            revert WiringCheck("upgrade: GangSwap quote not served");
+        }
         uint256 n = p.tokenCount();
         for (uint256 i; i < n; i++) {
             address t = p.allTokens(i);

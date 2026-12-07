@@ -68,7 +68,7 @@ contract Pad3ArenaTest is GangFixture {
         return bbFactory.create(10_000, salt, who);
     }
 
-    function _defaultParams(uint256 seedAmount, uint16 agentWindowMinutes, bool taxed)
+    function _defaultParams(uint256 seedAmount, uint16 agentWindowMinutes)
         internal
         view
         returns (IGangArena.ArenaParams memory)
@@ -83,21 +83,16 @@ contract Pad3ArenaTest is GangFixture {
             maxOvertimes: 3,
             deserterFeeBps: 200,
             agentWindowMinutes: agentWindowMinutes,
-            buyTaxBps: taxed ? 200 : 0,
-            sellTaxBps: taxed ? 200 : 0,
+            buyTaxBps: 200,
+            sellTaxBps: 200,
             seedAmount: seedAmount
         });
     }
 
-    function _create1v1(uint256 seedAmount, uint16 agentWindowMinutes, bool taxed, bytes32 saltBase)
-        internal
-        returns (uint64 aid, address red, address blue, address bbRed, address bbBlue)
-    {
-        if (taxed) {
-            bbRed = _makeSplitter(curator, keccak256(abi.encode(saltBase, "red")));
-            bbBlue = _makeSplitter(curator, keccak256(abi.encode(saltBase, "blue")));
-        }
-        IGangArena.ArenaSideInput[] memory sides = new IGangArena.ArenaSideInput[](2);
+    function _sides(bytes32 saltBase) internal returns (IGangArena.ArenaSideInput[] memory sides) {
+        address bbRed = _makeSplitter(curator, keccak256(abi.encode(saltBase, "red")));
+        address bbBlue = _makeSplitter(curator, keccak256(abi.encode(saltBase, "blue")));
+        sides = new IGangArena.ArenaSideInput[](2);
         sides[0] = IGangArena.ArenaSideInput({
             name: "DeepSeek Red",
             symbol: "DSR",
@@ -114,15 +109,28 @@ contract Pad3ArenaTest is GangFixture {
             captain: agentB,
             overflowModule: bbBlue
         });
+    }
 
-        vm.deal(curator, seedAmount);
+    function _create1v1(uint256 seedAmount, uint16 agentWindowMinutes, bytes32 saltBase)
+        internal
+        returns (uint64 aid, address red, address blue, address bbRed, address bbBlue)
+    {
+        return _create1v1(_defaultParams(seedAmount, agentWindowMinutes), saltBase);
+    }
+
+    function _create1v1(IGangArena.ArenaParams memory params, bytes32 saltBase)
+        internal
+        returns (uint64 aid, address red, address blue, address bbRed, address bbBlue)
+    {
+        IGangArena.ArenaSideInput[] memory sides = _sides(saltBase);
+        vm.deal(curator, params.seedAmount);
         vm.prank(curator);
         address[] memory toks;
-        (aid, toks) = IGangArena(address(pad)).createArena{value: seedAmount}(
-            sides, _defaultParams(seedAmount, agentWindowMinutes, taxed)
-        );
+        (aid, toks) = IGangArena(address(pad)).createArena{value: params.seedAmount}(sides, params);
         red = toks[0];
         blue = toks[1];
+        bbRed = sides[0].overflowModule;
+        bbBlue = sides[1].overflowModule;
     }
 
     function _buyCurve(address who, address tok, uint256 bnbAmt) internal returns (uint256 tokensOut) {
@@ -158,16 +166,14 @@ contract Pad3ArenaTest is GangFixture {
         assertTrue(IGangArena(address(pad)).isArenaCurator(curator));
 
         // Non-curator rejected while permissionless == false
-        IGangArena.ArenaSideInput[] memory sides = new IGangArena.ArenaSideInput[](2);
-        sides[0] = IGangArena.ArenaSideInput("A", "A", "l", "m", agentA, address(0));
-        sides[1] = IGangArena.ArenaSideInput("B", "B", "l", "m", agentB, address(0));
+        IGangArena.ArenaSideInput[] memory sides = _sides("admin");
         vm.prank(agentA);
         vm.expectRevert(IGangArena.NotArenaCurator.selector);
-        IGangArena(address(pad)).createArena(sides, _defaultParams(0, 0, false));
+        IGangArena(address(pad)).createArena(sides, _defaultParams(0, 0));
     }
 
     function test_full_battle_deserter_fee_overtime_loot_grad_and_overflow_buyback() public {
-        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0.4 ether, 5, true, "battle1");
+        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0.4 ether, 5, "battle1");
         assertEq(aid, 1);
         assertEq(IGangArena(address(pad)).arenaOfToken(red), 1);
         assertEq(IGangArena(address(pad)).arenaOfToken(blue), 1);
@@ -294,7 +300,7 @@ contract Pad3ArenaTest is GangFixture {
     }
 
     function test_early_ko_freezes_losers_and_routes_all_loot_to_buyback_splitter() public {
-        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0, 1, true, "ko");
+        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0, 1, "ko");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
 
@@ -306,9 +312,9 @@ contract Pad3ArenaTest is GangFixture {
         IGangArena.ArenaView memory avKO = IGangArena(address(pad)).getArena(aid);
         assertTrue(avKO.koTriggered);
         assertEq(avKO.winner, red);
-        assertTrue(IGangArena(address(pad)).canSettleArena(aid));
+        assertFalse(IGangArena(address(pad)).canSettleArena(aid));
 
-        // Blue immediately frozen before countdown ends
+        // The losing side is frozen at KO.
         vm.deal(humanB, 0.5 ether);
         vm.startPrank(humanB);
         wbnb.deposit{value: 0.5 ether}();
@@ -317,7 +323,8 @@ contract Pad3ArenaTest is GangFixture {
         pad.buy(blue, 0.5 ether, 0);
         vm.stopPrank();
 
-        // Settle right away -> 100% of Blue's 60% loot goes into bbRed (no AMM sandwich!)
+        // The graduated winner routes the full loot share to its splitter.
+        vm.warp(uint256(avKO.lastScoreChangeAt) + 1);
         IGangArena(address(pad)).settleArena(aid);
         assertApproxEqRel(GangBuybackSplitter(bbRed).buybackLeft(), (3 ether * 99 / 100) * 60 / 100, 0.001e18);
 
@@ -332,7 +339,7 @@ contract Pad3ArenaTest is GangFixture {
     }
 
     function test_winner_below_grad_unlocks_as_normal_open_curve() public {
-        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, false, "unlock");
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "unlock");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
 
@@ -357,7 +364,7 @@ contract Pad3ArenaTest is GangFixture {
 
     function test_zero_volume_and_zero_sold_loser_edge_cases() public {
         // 1) Completely 0-volume arena settles cleanly with winner == address(0)
-        (uint64 aid1, address r1, address b1,,) = _create1v1(0, 0, false, "zero");
+        (uint64 aid1, address r1, address b1,,) = _create1v1(0, 0, "zero");
         vm.warp(IGangArena(address(pad)).getArena(aid1).endAt);
         IGangArena(address(pad)).settleArena(aid1);
         IGangArena.ArenaView memory v1 = IGangArena(address(pad)).getArena(aid1);
@@ -375,7 +382,7 @@ contract Pad3ArenaTest is GangFixture {
         vm.stopPrank();
 
         // 2) Seeded arena where only Red has buys (Blue sold == 0, bonus == 0.5 BNB): 0% trapped in refundPool!
-        (uint64 aid2, address r2, address b2,,) = _create1v1(1 ether, 1, false, "onesided");
+        (uint64 aid2, address r2, address b2,,) = _create1v1(1 ether, 1, "onesided");
         vm.warp(IGangArena(address(pad)).getArena(aid2).startAt + 2 minutes);
         _buyCurve(humanA, r2, 1 ether);
         vm.warp(IGangArena(address(pad)).getArena(aid2).endAt);
@@ -388,14 +395,14 @@ contract Pad3ArenaTest is GangFixture {
         assertEq(b2, s2[1].token);
     }
 
-    function test_compromised_buyback_bps_falls_back_to_seed_vault() public {
-        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0, 1, true, "compromise");
+    function test_splitter_below_full_buyback_routes_overflow_to_seed_vault() public {
+        (uint64 aid, address red, address blue, address bbRed,) = _create1v1(0, 1, "splitter-setting");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
         _buyCurve(humanB, blue, 3 ether);
         _buyCurve(humanA, red, 6.2 ether); // KO!
 
-        // Curator maliciously proposes cutting buybackBps to 0%, waits 3 days before anyone settles, and applies it
+        // The splitter must still be set to full buyback at settlement.
         vm.prank(curator);
         GangBuybackSplitter(bbRed).setBuybackBps(0);
         vm.warp(block.timestamp + 3 days + 1);
@@ -404,14 +411,14 @@ contract Pad3ArenaTest is GangFixture {
 
         uint256 seedBefore = wbnb.balanceOf(seedVault);
         IGangArena(address(pad)).settleArena(aid);
-        // Overflow did NOT go to compromised splitter — went safely to seedVault!
+        // The seed vault receives overflow when the splitter is not set to full buyback.
         assertEq(GangBuybackSplitter(bbRed).buybackLeft(), 0);
         assertEq(wbnb.balanceOf(bbRed), 0);
         assertGt(wbnb.balanceOf(seedVault) - seedBefore, 1.5 ether);
     }
 
     function test_reject_bnb_contract_loser_receives_wbnb_fallback() public {
-        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, false, "fallback");
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "fallback");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
 
@@ -429,7 +436,7 @@ contract Pad3ArenaTest is GangFixture {
 
     function test_seeded_zero_volume_and_all_sold_out_refund_bonus_to_seed_vault() public {
         // 1) Seeded 1 BNB with zero trades -> winner == address(0), 100% seed swept to seedVault (not burned to sides[0])
-        (uint64 aid1, address r1, address b1,,) = _create1v1(1 ether, 1, false, "seed0vol");
+        (uint64 aid1, address r1, address b1,,) = _create1v1(1 ether, 1, "seed0vol");
         vm.warp(IGangArena(address(pad)).getArena(aid1).endAt);
         uint256 seed0 = wbnb.balanceOf(seedVault);
         IGangArena(address(pad)).settleArena(aid1);
@@ -440,7 +447,7 @@ contract Pad3ArenaTest is GangFixture {
         assertEq(IERC20(b1).balanceOf(DEAD), 0);
 
         // 2) Buy then 100% sell out (sold == 0 on all sides, deserter fee left in bonusPool) -> winner == 0, swept!
-        (uint64 aid2, address r2,,,) = _create1v1(0, 1, false, "soldout");
+        (uint64 aid2, address r2,,,) = _create1v1(0, 1, "soldout");
         IGangArena.ArenaView memory av2 = IGangArena(address(pad)).getArena(aid2);
         vm.warp(av2.startAt + 2 minutes);
         uint256 bought = _buyCurve(humanA, r2, 1 ether);
@@ -456,7 +463,7 @@ contract Pad3ArenaTest is GangFixture {
     }
 
     function test_can_trade_curve_reflects_arena_freeze_and_winner_unlock() public {
-        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, false, "cantrade");
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "cantrade");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
         assertTrue(IGangAgentWindow(address(pad)).canTradeCurve(red, humanA));
@@ -481,100 +488,352 @@ contract Pad3ArenaTest is GangFixture {
         vm.expectRevert(IGangLaunchpad.ZeroAddress.selector);
         IGangArena(address(pad)).setArenaDeps(address(pad), address(handlerAdmin), address(bbFactory));
 
-        IGangArena.ArenaSideInput[] memory sides = new IGangArena.ArenaSideInput[](2);
-        sides[0] = IGangArena.ArenaSideInput("A", "A", "l", "m", agentA, address(0));
-        sides[1] = IGangArena.ArenaSideInput("B", "B", "l", "m", agentB, address(0));
+        IGangArena.ArenaSideInput[] memory sides = _sides("params");
 
         // agentWindowMinutes (60m) >= duration (30m) -> BadArenaParams
-        IGangArena.ArenaParams memory badWin = _defaultParams(0, 60, false);
+        IGangArena.ArenaParams memory badWin = _defaultParams(0, 60);
         badWin.duration = 30 minutes;
         vm.prank(curator);
         vm.expectRevert(IGangArena.BadArenaParams.selector);
         IGangArena(address(pad)).createArena(sides, badWin);
 
         // Indivisible seedAmount (3 wei across 2 sides) -> BadArenaParams
-        IGangArena.ArenaParams memory badSeed = _defaultParams(3, 0, false);
+        IGangArena.ArenaParams memory badSeed = _defaultParams(3, 0);
         vm.deal(curator, 3);
         vm.prank(curator);
         vm.expectRevert(IGangArena.BadArenaParams.selector);
         IGangArena(address(pad)).createArena{value: 3}(sides, badSeed);
     }
 
-    function test_open_ended_campaign_arena_no_timer_ops_close_and_ko() public {
-        IGangArena.ArenaSideInput[] memory sides = new IGangArena.ArenaSideInput[](2);
-        sides[0] = IGangArena.ArenaSideInput("Red Gang", "RGN", "", "", agentA, address(0));
-        sides[1] = IGangArena.ArenaSideInput("Blue Gang", "BGN", "", "", agentB, address(0));
-
-        // 1) Open-ended arena (duration == 0, no timer) stays live even 10 days later
-        IGangArena.ArenaParams memory openParams = _defaultParams(0, 1, false);
+    function test_open_ended_and_timed_campaign_countdowns() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaParams memory openParams = _defaultParams(0, 1);
         openParams.duration = 0;
-        vm.prank(curator);
-        (uint64 aid, address[] memory toks) = IGangArena(address(pad)).createArena(sides, openParams);
-        IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
+        (uint64 aid, address red, address blue,,) = _create1v1(openParams, "campaign");
+        IGangArena.ArenaView memory av0 = arena.getArena(aid);
         assertEq(av0.endAt, 0);
-        assertFalse(IGangArena(address(pad)).canSettleArena(aid));
+        assertFalse(arena.canSettleArena(aid));
 
-        // Warp 10 days later -> still tradable, cannot settle yet!
-        vm.warp(block.timestamp + 10 days);
-        assertTrue(IGangAgentWindow(address(pad)).canTradeCurve(toks[0], humanA));
-        _buyCurve(humanA, toks[0], 1.5 ether);
-        _buyCurve(humanB, toks[1], 1.0 ether);
-        assertFalse(IGangArena(address(pad)).canSettleArena(aid));
+        // An unscheduled arena can still trade ten days after creation.
+        vm.warp(uint256(av0.startAt) + 10 days);
+        assertTrue(IGangAgentWindow(address(pad)).canTradeCurve(red, humanA));
+        _buyCurve(humanA, red, 1.5 ether);
+        _buyCurve(humanB, blue, 1 ether);
+        assertFalse(arena.canSettleArena(aid));
 
-        // Non-curator cannot schedule end
         vm.prank(humanA);
         vm.expectRevert(IGangArena.NotArenaCurator.selector);
-        IGangArena(address(pad)).scheduleArenaEnd(aid, 0);
+        arena.scheduleArenaEnd(aid, 10 minutes);
 
-        // Curator starts a 5-minute final sprint countdown -> Blue overtakes inside final sprint -> triggers overtime!
-        uint256 tClose = block.timestamp;
+        uint256 tClose = vm.getBlockTimestamp();
         vm.prank(curator);
-        IGangArena(address(pad)).scheduleArenaEnd(aid, 5 minutes);
-        IGangArena.ArenaView memory av1 = IGangArena(address(pad)).getArena(aid);
-        assertEq(av1.endAt, uint40(tClose + 5 minutes));
+        arena.scheduleArenaEnd(aid, 10 minutes);
+        IGangArena.ArenaView memory av1 = arena.getArena(aid);
+        assertEq(av1.endAt, tClose + 10 minutes);
 
-        // Cannot re-schedule once endAt is set
         vm.prank(curator);
         vm.expectRevert(IGangArena.BadArenaParams.selector);
-        IGangArena(address(pad)).scheduleArenaEnd(aid, 0);
+        arena.scheduleArenaEnd(aid, 10 minutes);
 
-        vm.warp(tClose + 4 minutes);
-        _buyCurve(humanB, toks[1], 0.8 ether); // Blue overtakes Red -> OT 1/3 (+3m)!
-        IGangArena.ArenaView memory av2 = IGangArena(address(pad)).getArena(aid);
+        vm.warp(tClose + 9 minutes);
+        _buyCurve(humanB, blue, 0.8 ether);
+        IGangArena.ArenaView memory av2 = arena.getArena(aid);
         assertEq(av2.overtimeUsed, 1);
         assertEq(av2.endAt, av1.endAt + 3 minutes);
 
         vm.warp(av2.endAt);
-        assertTrue(IGangArena(address(pad)).canSettleArena(aid));
-        IGangArena(address(pad)).settleArena(aid);
-        assertEq(IGangArena(address(pad)).getArena(aid).winner, toks[1]);
+        assertTrue(arena.canSettleArena(aid));
+        arena.settleArena(aid);
+        assertEq(arena.getArena(aid).winner, blue);
 
-        // 2) Open-ended arena also supports immediate ops close (countdownSeconds == 0) AND 7-day timed gang war
+        (uint64 aid2, address red2,,,) = _create1v1(openParams, "campaign-two");
+        vm.warp(vm.getBlockTimestamp() + 2 minutes);
+        _buyCurve(humanA, red2, 1 ether);
         vm.prank(curator);
-        (uint64 aid2, address[] memory toks2) = IGangArena(address(pad)).createArena(sides, openParams);
-        vm.warp(block.timestamp + 2 minutes);
-        _buyCurve(humanA, toks2[0], 1 ether);
-        vm.prank(curator);
-        IGangArena(address(pad)).scheduleArenaEnd(aid2, 0);
-        assertTrue(IGangArena(address(pad)).canSettleArena(aid2));
-        IGangArena(address(pad)).settleArena(aid2);
-        assertEq(IGangArena(address(pad)).getArena(aid2).winner, toks2[0]);
+        arena.scheduleArenaEnd(aid2, 10 minutes);
+        assertFalse(arena.canSettleArena(aid2));
+        vm.warp(arena.getArena(aid2).endAt);
+        assertTrue(arena.canSettleArena(aid2));
+        arena.settleArena(aid2);
+        assertEq(arena.getArena(aid2).winner, red2);
 
-        // 3) 7-day timed campaign works and cannot be shortened by scheduleArenaEnd
-        IGangArena.ArenaParams memory weekParams = _defaultParams(0, 5, false);
+        IGangArena.ArenaParams memory weekParams = _defaultParams(0, 5);
         weekParams.duration = 7 days;
-        vm.prank(curator);
-        (uint64 aid3,) = IGangArena(address(pad)).createArena(sides, weekParams);
+        (uint64 aid3,,,,) = _create1v1(weekParams, "campaign-week");
         vm.prank(curator);
         vm.expectRevert(IGangArena.BadArenaParams.selector);
-        IGangArena(address(pad)).scheduleArenaEnd(aid3, 0);
+        arena.scheduleArenaEnd(aid3, 10 minutes);
+    }
+
+    function test_scheduleEnd_belowMinCountdown_reverts() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+        params.duration = 0;
+        (uint64 aid,,,,) = _create1v1(params, "min-countdown");
+
+        vm.startPrank(curator);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.scheduleArenaEnd(aid, 0);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.scheduleArenaEnd(aid, 10 minutes - 1);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.scheduleArenaEnd(aid, 30 days + 1);
+        arena.scheduleArenaEnd(aid, 10 minutes);
+        vm.stopPrank();
+        assertEq(arena.getArena(aid).endAt, vm.getBlockTimestamp() + 10 minutes);
+    }
+
+    function test_scheduleEnd_belowOvertimeWindow_reverts() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+        params.duration = 0;
+        params.overtimeWindow = 15 minutes;
+        (uint64 aid,,,,) = _create1v1(params, "window-countdown");
+
+        vm.startPrank(owner);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.scheduleArenaEnd(aid, 15 minutes - 1);
+        arena.scheduleArenaEnd(aid, 15 minutes);
+        vm.stopPrank();
+        assertEq(arena.getArena(aid).endAt, vm.getBlockTimestamp() + 15 minutes);
+    }
+
+    function test_createArena_shortDuration_reverts() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaSideInput[] memory sides = _sides("min-duration");
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+
+        vm.startPrank(curator);
+        params.duration = 10 minutes - 1;
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.createArena(sides, params);
+        params.duration = 10 minutes;
+        (uint64 aid,) = arena.createArena(sides, params);
+        vm.stopPrank();
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        assertEq(a.endAt - a.startAt, 10 minutes);
+    }
+
+    function test_settle_sameTimestampAsTrade_reverts() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaParams memory params = _defaultParams(0, 1);
+        params.duration = 0;
+        (uint64 aid, address red,,,) = _create1v1(params, "score-time");
+
+        uint256 t = uint256(arena.getArena(aid).startAt) + 2 minutes;
+        vm.warp(t);
+        _buyCurve(humanA, red, 6.2 ether);
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        assertTrue(a.koTriggered);
+        assertEq(a.lastScoreChangeAt, t);
+        assertFalse(arena.canSettleArena(aid));
+        vm.expectRevert(IGangArena.ArenaNotSettleable.selector);
+        arena.settleArena(aid);
+
+        vm.warp(t + 1);
+        assertTrue(arena.canSettleArena(aid));
+        arena.settleArena(aid);
+        assertEq(arena.getArena(aid).winner, red);
+        assertEq(arena.getArena(aid).lastScoreChangeAt, t);
+    }
+
+    function test_buyLeadChange_inWindow_extendsEnd() public {
+        IGangArena arena = IGangArena(address(pad));
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "buy-lead");
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+
+        vm.warp(a.endAt - a.overtimeWindow - 1);
+        _buyCurve(humanA, red, 1.5 ether);
+        _buyCurve(humanB, blue, 1 ether);
+        assertEq(arena.getArena(aid).leader, red);
+        assertEq(arena.getArena(aid).endAt, a.endAt);
+
+        uint256 t = a.endAt - a.overtimeWindow;
+        vm.warp(t);
+        _buyCurve(humanA, red, 0.1 ether);
+        assertEq(arena.getArena(aid).overtimeUsed, 0);
+        _buyCurve(humanB, blue, 0.8 ether);
+        IGangArena.ArenaView memory changed = arena.getArena(aid);
+        assertEq(changed.leader, blue);
+        assertEq(changed.lastScoreChangeAt, t);
+        assertEq(changed.endAt, a.endAt + a.overtimeStep);
+        assertEq(changed.overtimeUsed, 1);
+    }
+
+    function test_sellLeadChange_inWindow_extendsEnd() public {
+        IGangArena arena = IGangArena(address(pad));
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "sell-lead");
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        vm.warp(uint256(a.startAt) + 2 minutes);
+        uint256 redTokens = _buyCurve(humanA, red, 2 ether);
+        _buyCurve(humanB, blue, 1 ether);
+
+        uint256 t = a.endAt - a.overtimeWindow;
+        vm.warp(t);
+        _sellCurve(humanA, red, redTokens / 20);
+        assertEq(arena.getArena(aid).leader, red);
+        assertEq(arena.getArena(aid).overtimeUsed, 0);
+        vm.warp(t + 1);
+        _sellCurve(humanA, red, redTokens * 3 / 4);
+        IGangArena.ArenaView memory changed = arena.getArena(aid);
+        assertEq(changed.leader, blue);
+        assertEq(changed.lastScoreChangeAt, t + 1);
+        assertEq(changed.endAt, a.endAt + a.overtimeStep);
+        assertEq(changed.overtimeUsed, 1);
+    }
+
+    function test_overtime_respectsMax() public {
+        IGangArena arena = IGangArena(address(pad));
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "max-overtime");
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        vm.warp(uint256(a.startAt) + 2 minutes);
+        uint256 redTokens = _buyCurve(humanA, red, 2 ether);
+        _buyCurve(humanB, blue, 1.4 ether);
+
+        vm.warp(a.endAt - 1);
+        _sellCurve(humanA, red, redTokens * 3 / 4);
+        assertEq(arena.getArena(aid).leader, blue);
+        assertEq(arena.getArena(aid).overtimeUsed, 1);
+        vm.warp(arena.getArena(aid).endAt - 1);
+        _buyCurve(humanA, red, 2 ether);
+        assertEq(arena.getArena(aid).leader, red);
+        vm.warp(arena.getArena(aid).endAt - 1);
+        _buyCurve(humanB, blue, 2 ether);
+        IGangArena.ArenaView memory capped = arena.getArena(aid);
+        assertEq(capped.leader, blue);
+        assertEq(capped.overtimeUsed, a.maxOvertimes);
+        assertEq(capped.endAt, a.endAt + a.overtimeStep * a.maxOvertimes);
+
+        vm.warp(capped.endAt - 1);
+        _buyCurve(humanA, red, 2 ether);
+        IGangArena.ArenaView memory done = arena.getArena(aid);
+        assertEq(done.leader, red);
+        assertEq(done.overtimeUsed, capped.overtimeUsed);
+        assertEq(done.endAt, capped.endAt);
+    }
+
+    function test_createArena_overtimeFloors_revert() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaSideInput[] memory sides = _sides("overtime-floors");
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+
+        vm.startPrank(curator);
+        params.overtimeWindow = 2 minutes - 1;
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.createArena(sides, params);
+        params.overtimeWindow = 2 minutes;
+        params.overtimeStep = 1 minutes - 1;
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.createArena(sides, params);
+        params.overtimeStep = 1 minutes;
+        params.maxOvertimes = 2;
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        arena.createArena(sides, params);
+        params.maxOvertimes = 3;
+        (uint64 aid,) = arena.createArena(sides, params);
+        vm.stopPrank();
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        assertEq(a.overtimeWindow, 2 minutes);
+        assertEq(a.overtimeStep, 1 minutes);
+        assertEq(a.maxOvertimes, 3);
+    }
+
+    function test_createArena_untaxed_reverts() public {
+        IGangArena.ArenaSideInput[] memory sides = _sides("required-tax");
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+        params.buyTaxBps = 0;
+        params.sellTaxBps = 0;
+        vm.prank(curator);
+        vm.expectRevert(IGangArena.BadArenaParams.selector);
+        IGangArena(address(pad)).createArena(sides, params);
+    }
+
+    function test_createArena_missingSplitter_reverts() public {
+        IGangArena.ArenaSideInput[] memory sides = _sides("required-splitter");
+        sides[1].overflowModule = address(0);
+        IGangArena.ArenaParams memory params = _defaultParams(0, 0);
+        vm.prank(curator);
+        vm.expectRevert(IGangArena.BadOverflowModule.selector);
+        IGangArena(address(pad)).createArena(sides, params);
+    }
+
+    function test_sellAfterEnd_revertsArenaEnded() public {
+        IGangArena arena = IGangArena(address(pad));
+        (uint64 aid, address red, address blue,,) = _create1v1(0, 1, "ended-sell");
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        vm.warp(uint256(a.startAt) + 2 minutes);
+        _buyCurve(humanA, red, 2 ether);
+        uint256 blueTokens = _buyCurve(humanB, blue, 1 ether);
+
+        vm.warp(a.endAt);
+        vm.prank(humanB);
+        vm.expectRevert(IGangArena.ArenaEnded.selector);
+        pad.sell(blue, blueTokens, 0);
+
+        arena.settleArena(aid);
+        assertEq(arena.getArena(aid).winner, red);
+        vm.prank(humanB);
+        vm.expectRevert(IGangArena.ArenaEnded.selector);
+        pad.sell(blue, blueTokens, 0);
+    }
+
+    function test_taxedArena_scheduledSellOvertimeSettlementRefundAndLoot() public {
+        IGangArena arena = IGangArena(address(pad));
+        IGangArena.ArenaParams memory params = _defaultParams(0, 1);
+        params.duration = 0;
+        (uint64 aid, address red, address blue, address redSplitter, address blueSplitter) =
+            _create1v1(params, "scheduled-battle");
+        assertEq(GangBuybackSplitter(redSplitter).token(), red);
+        assertEq(GangBuybackSplitter(blueSplitter).token(), blue);
+
+        vm.warp(uint256(arena.getArena(aid).startAt) + 2 minutes);
+        uint256 redTokens = _buyCurve(humanA, red, 2 ether);
+        _buyCurve(humanB, blue, 1 ether);
+        assertEq(arena.getArena(aid).leader, red);
+
+        vm.prank(curator);
+        arena.scheduleArenaEnd(aid, 10 minutes);
+        uint256 scheduled = arena.getArena(aid).endAt;
+        vm.warp(scheduled - 1 minutes);
+        _sellCurve(humanA, red, redTokens * 3 / 4);
+        IGangArena.ArenaView memory a = arena.getArena(aid);
+        assertEq(a.leader, blue);
+        assertEq(a.overtimeUsed, 1);
+        assertEq(a.endAt, scheduled + params.overtimeStep);
+        assertEq(a.lastScoreChangeAt, scheduled - 1 minutes);
+        IGangArena.SideView[] memory sides = arena.getArenaSides(aid);
+        uint256 loot = sides[0].score * 60 / 100;
+        uint256 refund = sides[0].score * 30 / 100;
+        uint256 winnerReal = sides[1].realQuote;
+
+        vm.warp(scheduled);
+        assertFalse(arena.canSettleArena(aid));
+        vm.expectRevert(IGangArena.ArenaNotSettleable.selector);
+        arena.settleArena(aid);
+
+        vm.warp(uint256(a.endAt) + 1);
+        assertTrue(arena.canSettleArena(aid));
+        arena.settleArena(aid);
+        assertEq(arena.getArena(aid).winner, blue);
+        assertEq(arena.getArena(aid).lastScoreChangeAt, a.lastScoreChangeAt);
+        sides = arena.getArenaSides(aid);
+        assertEq(sides[0].loserRefundPool, refund);
+        assertEq(sides[1].realQuote - winnerReal, loot - loot / 100);
+        assertGt(IERC20(blue).balanceOf(DEAD), 0);
+
+        uint256 bnbBefore = humanA.balance;
+        vm.startPrank(humanA);
+        IERC20(red).approve(address(pad), IERC20(red).balanceOf(humanA));
+        assertEq(arena.claimLoserRefund(red), refund);
+        vm.stopPrank();
+        assertEq(humanA.balance - bnbBefore, refund);
     }
 
     function testFuzz_arena_solvency_conservation(uint96 buyRed, uint96 buyBlue) public {
         buyRed = uint96(bound(buyRed, 0.05 ether, 5.5 ether));
         buyBlue = uint96(bound(buyBlue, 0.05 ether, 5.5 ether));
 
-        (uint64 aid, address red, address blue,,) = _create1v1(0.2 ether, 1, true, "fuzz");
+        (uint64 aid, address red, address blue,,) = _create1v1(0.2 ether, 1, "fuzz");
         IGangArena.ArenaView memory av0 = IGangArena(address(pad)).getArena(aid);
         vm.warp(av0.startAt + 2 minutes);
 

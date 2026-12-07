@@ -15,6 +15,7 @@ contract GangLaunchpad3LayoutTest is Test {
         uint256 slot;
         uint256 offset;
         string typ;
+        string typeLabel;
     }
 
     function _layout(string memory artifact) internal view returns (Entry[] memory e) {
@@ -28,6 +29,7 @@ contract GangLaunchpad3LayoutTest is Test {
             e[i].slot = vm.parseUint(vm.parseJsonString(json, string.concat(k, ".slot")));
             e[i].offset = vm.parseJsonUint(json, string.concat(k, ".offset"));
             e[i].typ = vm.parseJsonString(json, string.concat(k, ".type"));
+            e[i].typeLabel = vm.parseJsonString(json, string.concat(".storageLayout.types['", e[i].typ, "'].label"));
         }
     }
 
@@ -92,6 +94,10 @@ contract GangLaunchpad3LayoutTest is Test {
         _mirrors("Pad3ArenaModule.sol/Pad3ArenaModule.json");
     }
 
+    function test_layout_gangSwapModuleMirrorsPad() public view {
+        _mirrors("Pad3GangSwapModule.sol/Pad3GangSwapModule.json");
+    }
+
     function test_layout_flyModuleMirrorsPad() public view {
         _mirrors("Pad3FlyModule.sol/Pad3FlyModule.json");
     }
@@ -104,7 +110,8 @@ contract GangLaunchpad3LayoutTest is Test {
             assertEq(m[i].label, p[i].label, "label");
             assertEq(m[i].slot, p[i].slot, p[i].label);
             assertEq(m[i].offset, p[i].offset, p[i].label);
-            assertEq(m[i].typ, p[i].typ, p[i].label);
+            // Type IDs are local to each compiler invocation.
+            assertEq(m[i].typeLabel, p[i].typeLabel, p[i].label);
         }
         _v1(m);
         _structs(artifact, m);

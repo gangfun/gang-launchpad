@@ -6,12 +6,16 @@ import {Pad3Module} from "../src/gang/Pad3Module.sol";
 import {Pad3FlyModule} from "../src/gang/Pad3FlyModule.sol";
 import {Pad3GradModule} from "../src/gang/Pad3GradModule.sol";
 import {Pad3ArenaModule} from "../src/gang/Pad3ArenaModule.sol";
+import {Pad3GangSwapModule} from "../src/gang/Pad3GangSwapModule.sol";
 
 /// @title Pad3Impl — how this build's GangLaunchpad 3.0 implementation is made: the 铸币飞轮 module first (three of the
 ///        pad's dependencies plus its own three: tax handler, token deployer, vault core), then Pad3Module over it (the pad's six
 ///        dependencies), then the implementation with Pad3Module's address as an immutable. Used by the deploy and
 ///        upgrade scripts and the tests, so they all make it the same way.
 library Pad3Impl {
+    /// @dev A fresh proxy follows its vault core, five modules and implementation in the deployer's CREATE sequence.
+    uint256 internal constant FRESH_PROXY_OFFSET = 7;
+
     struct Deps {
         address quoteRegistry;
         address dividendVault;
@@ -81,18 +85,29 @@ library Pad3Impl {
         );
     }
 
-    /// @dev Pad3Module over an existing 铸币飞轮 module and fresh 冲毕业奖励 + AI Arena modules.
+    function gangSwapModule(Deps memory d) internal returns (address) {
+        return address(
+            new Pad3GangSwapModule(
+                d.quoteRegistry, d.dividendVault, d.platformBucket, d.taxHandler, d.tokenDeployer, d.wbnb
+            )
+        );
+    }
+
+    /// @dev Pad3Module over an existing 铸币飞轮 module and fresh 冲毕业奖励, AI Arena and GangSwap modules.
     function moduleWith(Deps memory d, address fly) internal returns (address) {
-        return moduleWith(d, fly, address(new Pad3GradModule()), arenaModule(d));
+        return moduleWith(d, fly, address(new Pad3GradModule()));
     }
 
-    /// @dev Pad3Module over existing 铸币飞轮 and 冲毕业奖励 modules and a fresh AI Arena module.
+    /// @dev Pad3Module over existing 铸币飞轮 and 冲毕业奖励 modules and fresh AI Arena and GangSwap modules.
     function moduleWith(Deps memory d, address fly, address grad) internal returns (address) {
-        return moduleWith(d, fly, grad, arenaModule(d));
+        return moduleWith(d, fly, grad, arenaModule(d), gangSwapModule(d));
     }
 
-    /// @dev Pad3Module over existing 铸币飞轮, 冲毕业奖励, and AI Arena modules (the deploy script's reference).
-    function moduleWith(Deps memory d, address fly, address grad, address arena) internal returns (address) {
+    /// @dev Pad3Module over existing modules (the deploy script's reference).
+    function moduleWith(Deps memory d, address fly, address grad, address arena, address gangSwap)
+        internal
+        returns (address)
+    {
         return address(
             new Pad3Module(
                 d.quoteRegistry,
@@ -103,7 +118,8 @@ library Pad3Impl {
                 d.wbnb,
                 fly,
                 grad,
-                arena
+                arena,
+                gangSwap
             )
         );
     }
