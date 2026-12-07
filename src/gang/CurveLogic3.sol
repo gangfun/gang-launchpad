@@ -6,6 +6,7 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {SharedDividendVault} from "../common/SharedDividendVault.sol";
+import {QuoteRegistry} from "../launchpad-v2/QuoteRegistry.sol";
 import {IGangLaunchpad} from "./interfaces/IGangLaunchpad.sol";
 import {IGangLaunchpad3} from "./interfaces/IGangLaunchpad3.sol";
 import {IGangPadHandler, IGangPadToken, IGangTokenDeployer} from "./interfaces/IGangPadDeps.sol";
@@ -16,6 +17,7 @@ import {Pad3PromoteStore} from "./Pad3PromoteStore.sol";
 import {Pad3GradStore} from "./Pad3GradStore.sol";
 import {Pad3AgentWindowStore} from "./Pad3AgentWindowStore.sol";
 import {Pad3ArenaStore} from "./Pad3ArenaStore.sol";
+import {IGangSwapPad} from "./interfaces/IGangSwapPad.sol";
 import {Pad3GangSwapStore} from "./Pad3GangSwapStore.sol";
 
 /// @title CurveLogic3 — GangLaunchpad 3.0's bonding-curve path: CurveLogic (2.0) with the entries 3.0's own
@@ -40,9 +42,7 @@ import {Pad3GangSwapStore} from "./Pad3GangSwapStore.sol";
 ///         8. the agent window (docs/SPEC-AGENT-WINDOW-2026-11-20.md): from a token's `openAt` on, the Agent gate lets
 ///            every wallet trade it (`canTrade`) and the 1% wallet cap is off (`walletCapOn`); a token without a
 ///            window trades exactly as before.
-///         9. GangSwap curve tokens (docs/SPEC-GANGSWAP-2026-11-22.md §4, §5): `createGangSwap` makes a WBNB, untaxed
-///            curve exactly as `create` does and records its migrator (Pad3GangSwapStore); its graduation migrates through the
-///            GangSwap migrator instead of `Config.migrator`. Every other step, and every other token, is unchanged.
+///         9. GangSwap curve tokens are untaxed and graduate through the migrator recorded at their creation.
 /// @dev The reentrancy guard and every caller check (listed router, trader == tx.origin, the A-2 gate, a pull from
 ///      the trader only for the wallet that sent the tx) stay in the pad's wrappers. Not callable directly.
 library CurveLogic3 {
@@ -121,10 +121,7 @@ library CurveLogic3 {
         emit IGangLaunchpad.GradTargetSet(token, gradBnb);
     }
 
-    /// @dev A GangSwap curve token (spec §4): `create(name, symbol, logoURI, metaURI, WBNB, no reference pool, no tax,
-    ///      gradBnb)` step for step (WBNB: the graduation amount is `gradBnb` itself, inside the quote bounds for every
-    ///      tier), then the migrator its graduation reads (Pad3GangSwapStore; `gsMigrator`, not 0). The caller (Pad3Module) checked the GangSwap
-    ///      migrator is set and writes `kindOf` 4.
+    /// @dev Create an untaxed WBNB curve and pin its GangSwap version.
     function createGangSwap(
         IGangLaunchpad.Config storage c,
         mapping(address => IGangLaunchpad.Curve) storage curves,
@@ -136,14 +133,64 @@ library CurveLogic3 {
         uint256 gradBnb,
         address gsMigrator
     ) external returns (address token) {
+        _checkGangSwapCreate(c, gradBnb);
+        token = _writeGangSwapCurve(
+            curves, d, name, symbol, logoURI, metaURI, d.wbnb, address(0), gradBnb, gradBnb, gsMigrator
+        );
+    }
+
+    function createGangSwapQuoted(
+        IGangLaunchpad.Config storage c,
+        mapping(address => IGangLaunchpad.Curve) storage curves,
+        mapping(address => address) storage bridgePoolOf,
+        IGangLaunchpad.Deps memory d,
+        string calldata name,
+        string calldata symbol,
+        string calldata logoURI,
+        string calldata metaURI,
+        address quote,
+        address refPool,
+        uint256 gradBnb,
+        address gsMigrator
+    ) external returns (address token) {
+        _checkGangSwapCreate(c, gradBnb);
+        if (quote == d.wbnb && refPool != address(0)) revert IGangSwapPad.GangSwapUnexpectedRefPool();
+        PadCommon.requireQuote(d, quote);
+        if (quote != d.wbnb && QuoteRegistry(d.quoteRegistry).graduationAmount(quote) == 0) {
+            revert IGangSwapPad.GangSwapQuoteNeedsFixedGrad();
+        }
+        (uint256 lockedGrad, address refUsed) = PadCommon.toQuote(c, bridgePoolOf, d, quote, refPool, gradBnb);
+        if (lockedGrad < MIN_GRAD_AMT) revert IGangLaunchpad.GradAmtTooSmall();
+        if (lockedGrad > PadCommon.MAX_QUOTE_AMOUNT) revert IGangLaunchpad.QuoteAmountTooLarge();
+        token = _writeGangSwapCurve(
+            curves, d, name, symbol, logoURI, metaURI, quote, refUsed, lockedGrad, gradBnb, gsMigrator
+        );
+    }
+
+    function _checkGangSwapCreate(IGangLaunchpad.Config storage c, uint256 gradBnb) private view {
         if (c.migrator == address(0)) revert IGangLaunchpad.MigratorNotSet();
         if (!isGradTier(gradBnb)) revert IGangLaunchpad.BadGradTarget();
         _requireAgent(c, msg.sender);
+    }
+
+    function _writeGangSwapCurve(
+        mapping(address => IGangLaunchpad.Curve) storage curves,
+        IGangLaunchpad.Deps memory d,
+        string calldata name,
+        string calldata symbol,
+        string calldata logoURI,
+        string calldata metaURI,
+        address quote,
+        address refUsed,
+        uint256 lockedGrad,
+        uint256 gradBnb,
+        address gsMigrator
+    ) private returns (address token) {
         token = IGangTokenDeployer(d.tokenDeployer).deploy(name, symbol, metaURI, address(0), 0, 0, false);
-        _writeCurve(curves[token], token, d.wbnb, gradBnb, 0, 0, 0, address(0));
+        _writeCurve(curves[token], token, quote, lockedGrad, 0, 0, 0, refUsed);
         Pad3GangSwapStore.layout().tokenMigrator[token] = gsMigrator;
 
-        emit IGangLaunchpad.Created(token, msg.sender, name, symbol, logoURI, d.wbnb, address(0), gradBnb);
+        emit IGangLaunchpad.Created(token, msg.sender, name, symbol, logoURI, quote, refUsed, lockedGrad);
         emit IGangLaunchpad.TaxConfigured(token, 0, 0, 0, address(0));
         emit IGangLaunchpad.GradTargetSet(token, gradBnb);
     }
@@ -246,7 +293,7 @@ library CurveLogic3 {
         bool prepaid
     ) external returns (uint256 tokensOut) {
         IGangLaunchpad.Curve storage cv = _live(curves, token);
-        Pad3ArenaStore.beforeBuy(token);
+        Pad3ArenaStore.beforeTrade(token);
         if (quoteIn == 0) revert IGangLaunchpad.ZeroAmount();
         _requireTrader(c, token, trader);
 
@@ -510,6 +557,7 @@ library CurveLogic3 {
         uint256 minQuoteOut,
         address payTo
     ) external returns (uint256 quoteToUser) {
+        uint64 arenaId = Pad3ArenaStore.beforeTrade(token);
         IGangLaunchpad.Curve storage cv = _live(curves, token);
         if (tokensIn == 0) revert IGangLaunchpad.ZeroAmount();
         _requireTrader(c, token, trader);
@@ -521,9 +569,8 @@ library CurveLogic3 {
         cv.realQuote -= quoteOut.toUint128();
         cv.sold -= tokensIn.toUint128();
 
-        // AI Arena (SPEC-ARENA-BATTLE §3.2): blocks sells on frozen/ended arenas; during active arena deducts
-        // deserterFeeBps into sideBonusPool[token] and updates live leader.
-        uint256 deserterFee = Pad3ArenaStore.onSell(curves, token, quoteToUser);
+        // Active arena sells accrue the deserter fee and update the score and leader.
+        uint256 deserterFee = Pad3ArenaStore.onSell(curves, arenaId, token, quoteToUser);
         quoteToUser -= deserterFee;
         if (quoteToUser < minQuoteOut) revert IGangLaunchpad.Slippage();
 

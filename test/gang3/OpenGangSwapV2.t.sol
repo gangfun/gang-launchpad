@@ -66,13 +66,20 @@ contract OpenGangSwapV2Harness is OpenGangSwapV2 {
         external
         returns (string memory)
     {
-        Version memory v = _version(pad, migrator, router, safe);
+        return jsonQuoted(pad, migrator, router, open, safe, GangLaunchpad3(payable(pad)).wbnb());
+    }
+
+    function jsonQuoted(address pad, address migrator, address router, bool open, address safe, address quote)
+        public
+        returns (string memory)
+    {
+        Version memory v = _version(pad, migrator, router, safe, quote);
         (address[] memory to, bytes[] memory data) = _batch(pad, v, open);
         return _json(block.chainid == 56, safe, open, to, data);
     }
 
     function rehearse(address pad, address migrator, address router, address safe) external {
-        _rehearse(pad, _version(pad, migrator, router, safe), safe);
+        _rehearse(pad, _version(pad, migrator, router, safe, GangLaunchpad3(payable(pad)).wbnb()), safe);
     }
 }
 
@@ -155,37 +162,75 @@ contract OpenGangSwapV2Test is GangFixture {
         assertEq(vm.getBlockTimestamp(), timestamp);
         _list(a);
         h.runWith(address(pad), a.mig, a.router, true, false, 0);
-        assertEq(m.gangSwapMigrator(), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0));
         // another key: printed only
         (, uint256 other) = makeAddrAndKey("someone else");
         h.runWith(address(pad), a.mig, a.router, true, false, other);
-        assertEq(m.gangSwapMigrator(), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0));
         assertEq(p.tokenCount(), tokens);
         assertEq(vm.getBlockTimestamp(), timestamp);
         assertTrue(p.agentGateEnabled() && p.walletCapEnabled(), "the rehearsal is rolled back");
     }
 
+    function test_quotedRehearsalAndOpenBatch() public {
+        _list(a);
+        vm.prank(dep);
+        IGangSwapPad(address(pad)).setGangSwapMigrator(a.mig);
+        address quote = address(quoteTok);
+        GangSwapSet memory s = h.deploySet(dep, quote, address(bucket));
+        uint256 n = p.tokenCount();
+
+        h.runWith(address(pad), s.mig, s.router, false, false, key, quote);
+        assertTrue(IOpenMigrator(s.mig).launchpads(address(pad)) && bucket.operators(s.fees));
+        string memory j = h.jsonQuoted(address(pad), s.mig, s.router, true, dep, quote);
+        assertEq(vm.parseJsonString(j, ".meta.name"), "gang: open GangSwap v2 (setGangSwapMigratorFor)");
+        assertEq(
+            vm.parseJsonBytes(j, ".transactions[0].data"),
+            abi.encodeCall(IGangSwapPad.setGangSwapMigratorFor, (quote, s.mig))
+        );
+        h.runWith(address(pad), s.mig, s.router, true, false, key, quote);
+        assertEq(IGangSwapPad(address(pad)).gangSwapMigratorFor(quote), s.mig);
+        assertEq(IGangSwapPad(address(pad)).gangSwapMigrator(), a.mig);
+        assertEq(p.tokenCount(), n);
+    }
+
+    function test_quotedOpeningRequiresFixedGraduationAmountUpFront() public {
+        address quote = address(quoteTok);
+        GangSwapSet memory s = h.deploySet(dep, quote, address(bucket));
+        vm.prank(owner);
+        quoteRegistry.setQuote(quote, true, 0);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                OpenGangSwapV2.Check.selector, "GANGSWAP_QUOTE needs a fixed graduation amount in the QuoteRegistry"
+            )
+        );
+        h.runWith(address(pad), s.mig, s.router, false, false, key, quote);
+        assertFalse(IOpenMigrator(s.mig).launchpads(address(pad)));
+        assertFalse(bucket.operators(s.fees));
+    }
+
     function test_testnetSends_bothSteps_thenASecondVersion() public {
         h.runWith(address(pad), a.mig, a.router, false, false, key);
         assertTrue(IOpenMigrator(a.mig).launchpads(address(pad)) && bucket.operators(a.fees));
-        assertEq(m.gangSwapMigrator(), address(0), "listing opens nothing");
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0), "listing opens nothing");
         _refuse(a, false, false, "already listed: go on with GANGSWAP_STEP=open");
         h.runWith(address(pad), a.mig, a.router, true, false, key);
-        assertEq(m.gangSwapMigrator(), a.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), a.mig);
         _refuse(a, true, false, "already open with this version");
 
         GangSwapSet memory b = _set(dep);
         _refuse(b, false, false, "a version is already set: GANGSWAP_REPLACE=true to replace it");
         _refuse(b, true, true, "the list step is not on chain yet");
         h.runWith(address(pad), b.mig, b.router, false, true, key);
-        assertEq(m.gangSwapMigrator(), a.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), a.mig);
         vm.prank(dep);
         bucket.setOperator(a.fees, false);
         _refuse(b, true, true, "an older version's fee contract is no bucket operator");
         vm.prank(dep);
         bucket.setOperator(a.fees, true);
         h.runWith(address(pad), b.mig, b.router, true, true, key);
-        assertEq(m.gangSwapMigrator(), b.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), b.mig);
         assertTrue(bucket.operators(a.fees));
     }
 
@@ -193,17 +238,17 @@ contract OpenGangSwapV2Test is GangFixture {
         GangSwapSet memory old = _v1Set();
         _list(old);
         vm.prank(dep);
-        m.setGangSwapMigrator(old.mig);
+        IGangSwapPad(address(m)).setGangSwapMigrator(old.mig);
         address who = _newAgent();
         vm.prank(who);
-        address token = m.createGangSwap("Swap", "GSW", "logo", "meta", 6 ether, old.mig);
+        address token = IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 6 ether, old.mig);
 
         _refuse(a, false, false, "a version is already set: GANGSWAP_REPLACE=true to replace it");
         h.runWith(address(pad), a.mig, a.router, false, true, key);
-        assertEq(m.gangSwapMigrator(), old.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), old.mig);
         h.runWith(address(pad), a.mig, a.router, true, true, key);
-        assertEq(m.gangSwapMigrator(), a.mig);
-        assertEq(m.gangSwapMigratorOf(token), old.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), a.mig);
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(token), old.mig);
         assertTrue(bucket.operators(old.fees) && bucket.operators(a.fees));
     }
 
@@ -281,9 +326,9 @@ contract OpenGangSwapV2Test is GangFixture {
         h.runWith(address(pad), a.mig, a.router, true, false, key);
         address who = _newAgent();
         vm.prank(who);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 6 ether, a.mig);
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 6 ether, a.mig);
         vm.startPrank(dep);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         bucket.setOperator(a.fees, false);
         vm.stopPrank();
         GangSwapSet memory b = _set(dep);
@@ -297,7 +342,7 @@ contract OpenGangSwapV2Test is GangFixture {
     function test_parkedPlatformFee() public {
         _list(a);
         vm.prank(dep);
-        m.setGangSwapMigrator(a.mig);
+        IGangSwapPad(address(m)).setGangSwapMigrator(a.mig);
         // 5 parked earlier (slot found by name: pendingPlatform is the fee contract's own storage)
         uint256 slot = _slotOfPending();
         vm.store(a.fees, bytes32(slot), bytes32(uint256(5)));
@@ -438,7 +483,7 @@ contract OpenGangSwapV2Test is GangFixture {
     function test_rehearsalClosesWindowBeforePayingCreator() public {
         _list(a);
         vm.prank(dep);
-        m.setGangSwapMigrator(a.mig);
+        IGangSwapPad(address(m)).setGangSwapMigrator(a.mig);
         uint256 n = p.tokenCount();
         vm.recordLogs();
         h.rehearse(address(pad), a.mig, a.router, dep);
@@ -490,7 +535,7 @@ contract OpenGangSwapV2Test is GangFixture {
         h.rehearse(address(pad), a.mig, a.router, dep);
         _list(a);
         vm.prank(dep);
-        m.setGangSwapMigrator(a.mig);
+        IGangSwapPad(address(m)).setGangSwapMigrator(a.mig);
         uint256 id = vm.snapshotState();
         h.rehearse(address(pad), a.mig, a.router, dep);
         vm.revertToState(id);

@@ -6,7 +6,7 @@ import {IGangArena} from "./interfaces/IGangArena.sol";
 
 /// @title Pad3ArenaStore — GangLaunchpad 3.0's AI Arena state in its own ERC-7201 namespace, plus the curve hooks
 ///        run by CurveLogic3 (docs/SPEC-ARENA-BATTLE-2026-12-01.md)
-/// @notice Non-arena tokens incur a single SLOAD (`arenaOfToken[token] == 0`) with zero behavior change.
+/// @notice Each hook skips non-arena tokens after reading `arenaOfToken[token]`.
 ///         UPGRADES: append members only at the end; never reorder, retype, remove, or change SLOT.
 library Pad3ArenaStore {
     uint8 internal constant STATE_NONE = 0;
@@ -16,11 +16,13 @@ library Pad3ArenaStore {
     uint256 internal constant BPS = 10_000;
     uint8 internal constant MIN_SIDES = 2;
     uint8 internal constant MAX_SIDES = 4;
-    uint32 internal constant MIN_DURATION = 30 minutes;
-    /// @dev Flexible campaign duration cap (0 = open-ended race to KO / ops manual close; up to 30 days timed).
+    uint32 internal constant MIN_CLOSE_COUNTDOWN = 10 minutes;
     uint32 internal constant MAX_DURATION = 30 days;
+    uint32 internal constant MIN_OVERTIME_WINDOW = 2 minutes;
     uint32 internal constant MAX_OVERTIME_WINDOW = 15 minutes;
+    uint32 internal constant MIN_OVERTIME_STEP = 1 minutes;
     uint32 internal constant MAX_OVERTIME_STEP = 10 minutes;
+    uint8 internal constant MIN_OVERTIMES = 3;
     uint8 internal constant MAX_OVERTIMES = 6;
     uint16 internal constant MAX_DESERTER_FEE_BPS = 500;
     uint16 internal constant LOOT_BPS = 6_000;
@@ -47,6 +49,7 @@ library Pad3ArenaStore {
         uint40 leaderReachedAt;
         address[4] tokens;
         address[4] captains;
+        uint40 lastScoreChangeAt;
     }
 
     /// @custom:storage-location erc7201:gang.pad3.arena
@@ -94,8 +97,10 @@ library Pad3ArenaStore {
     function canTradeArena(address token) internal view returns (bool) {
         Layout storage l = layout();
         uint64 aid = l.arenaOfToken[token];
-        if (aid == 0) return true;
-        Arena storage a = l.arenaOfId[aid];
+        return aid == 0 || _canTrade(l.arenaOfId[aid], token);
+    }
+
+    function _canTrade(Arena storage a, address token) private view returns (bool) {
         if (a.state == STATE_ACTIVE) {
             return a.winner == address(0) && (a.endAt == 0 || block.timestamp < a.endAt);
         }
@@ -106,8 +111,10 @@ library Pad3ArenaStore {
     }
 
     /// @dev Reverts `ArenaEnded` if `token` belongs to a frozen/ended arena or settled loser.
-    function beforeBuy(address token) internal view {
-        if (!canTradeArena(token)) revert IGangArena.ArenaEnded();
+    function beforeTrade(address token) internal view returns (uint64 aid) {
+        Layout storage l = layout();
+        aid = l.arenaOfToken[token];
+        if (aid != 0 && !_canTrade(l.arenaOfId[aid], token)) revert IGangArena.ArenaEnded();
     }
 
     /// @dev CurveLogic3 buy hook (called right before `_graduate` on normal buys; never on `buyArenaLoot`).
@@ -116,55 +123,38 @@ library Pad3ArenaStore {
         uint64 aid = l.arenaOfToken[token];
         if (aid == 0) return;
         Arena storage a = l.arenaOfId[aid];
+        uint40 now_ = uint40(block.timestamp);
+        a.lastScoreChangeAt = now_;
         if (a.state != STATE_ACTIVE) return;
 
-        uint256 myScore = scoreOf(curves, token);
-        l.scoreReachedAt[token] = uint40(block.timestamp);
+        l.scoreReachedAt[token] = now_;
 
         if (graduates) {
             a.winner = token;
             a.leader = token;
-            a.leaderReachedAt = uint40(block.timestamp);
+            a.leaderReachedAt = now_;
             a.koTriggered = true;
-            emit IGangArena.ArenaKO(aid, token, myScore);
+            emit IGangArena.ArenaKO(aid, token, scoreOf(curves, token));
             return;
         }
 
-        address oldLeader = a.leader;
-        (address best, uint256 bestScore) = computeLeader(curves, a);
-        if (best != oldLeader && bestScore > 0) {
-            // Late lead change by a buyer pushing a challenger to #1 triggers overtime (only when an endAt is set).
-            if (
-                oldLeader != address(0) && best == token && a.endAt != 0 && a.overtimeWindow > 0 && a.overtimeStep > 0
-                    && a.overtimeUsed < a.maxOvertimes && block.timestamp + a.overtimeWindow >= a.endAt
-            ) {
-                a.endAt += a.overtimeStep;
-                a.overtimeUsed += 1;
-                emit IGangArena.ArenaOvertime(aid, token, a.overtimeUsed, a.endAt);
-            }
-            a.leader = best;
-            a.leaderReachedAt = uint40(block.timestamp);
-            emit IGangArena.ArenaLeaderChanged(aid, best, bestScore);
-        }
+        _updateLeader(curves, l, a, aid);
     }
 
-    /// @dev CurveLogic3 sell hook: blocks sells when arena ended/frozen; during active arena deducts `deserterFeeBps`
-    ///      from `netAfterProtocol` into `sideBonusPool[token]` and refreshes leader without triggering overtime.
-    function onSell(mapping(address => IGangLaunchpad.Curve) storage curves, address token, uint256 netAfterProtocol)
-        internal
-        returns (uint256 deserterFee)
-    {
-        Layout storage l = layout();
-        uint64 aid = l.arenaOfToken[token];
+    /// @dev During an active arena, deduct the deserter fee into the side's bonus pool and update the leader.
+    function onSell(
+        mapping(address => IGangLaunchpad.Curve) storage curves,
+        uint64 aid,
+        address token,
+        uint256 netAfterProtocol
+    ) internal returns (uint256 deserterFee) {
         if (aid == 0) return 0;
+        Layout storage l = layout();
         Arena storage a = l.arenaOfId[aid];
-        if (a.state == STATE_SETTLED) {
-            if (a.winner != token) revert IGangArena.ArenaEnded();
-            return 0;
-        }
-        if (a.state != STATE_ACTIVE || a.winner != address(0) || (a.endAt != 0 && block.timestamp >= a.endAt)) {
-            revert IGangArena.ArenaEnded();
-        }
+        uint40 now_ = uint40(block.timestamp);
+        a.lastScoreChangeAt = now_;
+        if (a.state != STATE_ACTIVE) return 0;
+        if (netAfterProtocol > 0) l.scoreReachedAt[token] = now_;
         if (a.deserterFeeBps > 0 && netAfterProtocol > 0) {
             deserterFee = (netAfterProtocol * a.deserterFeeBps) / BPS;
             if (deserterFee > 0) {
@@ -173,12 +163,30 @@ library Pad3ArenaStore {
                 emit IGangArena.DeserterFeeAccrued(aid, token, deserterFee, newBonus);
             }
         }
+        _updateLeader(curves, l, a, aid);
+    }
+
+    /// @dev A change from one leader to another within the overtime window extends the scheduled end.
+    function _updateLeader(
+        mapping(address => IGangLaunchpad.Curve) storage curves,
+        Layout storage l,
+        Arena storage a,
+        uint64 aid
+    ) private {
         (address best, uint256 bestScore) = computeLeader(curves, a);
-        if (best != a.leader) {
-            a.leader = best;
-            a.leaderReachedAt = best == address(0) ? 0 : l.scoreReachedAt[best];
-            if (best != address(0)) emit IGangArena.ArenaLeaderChanged(aid, best, bestScore);
+        address oldLeader = a.leader;
+        if (best == oldLeader) return;
+        if (
+            oldLeader != address(0) && best != address(0) && a.endAt != 0 && a.overtimeUsed < a.maxOvertimes
+                && block.timestamp + a.overtimeWindow >= a.endAt
+        ) {
+            a.endAt += a.overtimeStep;
+            a.overtimeUsed += 1;
+            emit IGangArena.ArenaOvertime(aid, best, a.overtimeUsed, a.endAt);
         }
+        a.leader = best;
+        a.leaderReachedAt = best == address(0) ? 0 : l.scoreReachedAt[best];
+        if (best != address(0)) emit IGangArena.ArenaLeaderChanged(aid, best, bestScore);
     }
 
     /// @dev Quote helper for `CurveLogic3.quoteSell`: extra deserter fee deducted during an active arena.

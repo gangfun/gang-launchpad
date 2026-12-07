@@ -37,6 +37,10 @@ library Pad3GradStore {
     uint8 internal constant CLOSED = 4;
 
     uint256 internal constant BPS = 10_000;
+    uint16 internal constant MAX_GRAD_LAST_BPS = 5_000;
+    uint16 internal constant MAX_GRAD_CARRY_BPS = 5_000;
+    uint32 internal constant MIN_GRAD_REFUND_AFTER = 30 days;
+    uint32 internal constant MAX_GRAD_REFUND_AFTER = 180 days;
     uint256 internal constant MAX_ENTRIES = 20;
     /// @dev gas the countdown module's `receiveCarry` gets (it needs ~60–90k); a failure is owed, never a revert
     uint256 internal constant CARRY_GAS = 300_000;
@@ -98,6 +102,43 @@ library Pad3GradStore {
         assembly ("memory-safe") {
             l.slot := s
         }
+    }
+
+    /// @dev Graduation-reward creates: the switch is open and the config within bounds.
+    function checkConfig(IGangGradRewardBase.GradConfig calldata cfg) internal view returns (Layout storage g) {
+        g = layout();
+        if (!g.open) revert IGangGradRewardBase.GradNotOpen();
+        if (
+            cfg.seed == 0 || cfg.minBuy == 0 || cfg.entries == 0 || cfg.entries > MAX_ENTRIES
+                || cfg.lastBps > MAX_GRAD_LAST_BPS || cfg.carryBps > MAX_GRAD_CARRY_BPS
+                || cfg.refundAfter < MIN_GRAD_REFUND_AFTER || cfg.refundAfter > MAX_GRAD_REFUND_AFTER
+        ) revert IGangGradRewardBase.BadGradConfig();
+    }
+
+    /// @dev Graduation-reward creates: the seed pulled exactly from the creator in `q` (a failing pull reverts the
+    ///      whole create), then `token`'s reward written.
+    function fund(
+        Layout storage g,
+        address token,
+        address q,
+        address countdown,
+        IGangGradRewardBase.GradConfig calldata cfg
+    ) internal {
+        PadCommon.pullExact(q, cfg.seed);
+
+        Reward storage r = g.rewardOf[token];
+        r.state = ACTIVE;
+        r.entries = cfg.entries;
+        r.lastBps = cfg.lastBps;
+        r.carryBps = cfg.carryBps;
+        r.refundAfter = cfg.refundAfter;
+        r.createdAt = uint40(block.timestamp);
+        r.pot = cfg.seed;
+        r.minBuy = cfg.minBuy;
+        r.countdown = countdown;
+        emit IGangGradRewardBase.GradRewardSet(
+            token, cfg.seed, cfg.minBuy, cfg.entries, cfg.lastBps, cfg.carryBps, cfg.refundAfter, countdown
+        );
     }
 
     // ---------------------------------------------------------------- curve hooks (CurveLogic3)

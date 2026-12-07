@@ -137,13 +137,13 @@ contract Pad3GangSwapTest is GangFixture {
 
     function _open() internal {
         vm.prank(owner);
-        m.setGangSwapMigrator(address(gsMigrator));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(gsMigrator));
     }
 
     function _createGS(address who, uint256 gradBnb) internal returns (address t) {
-        address gs = m.gangSwapMigrator();
+        address gs = IGangSwapPad(address(m)).gangSwapMigrator();
         vm.prank(who);
-        t = m.createGangSwap("Swap", "GSW", "logo", "meta", gradBnb, gs);
+        t = IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", gradBnb, gs);
     }
 
     function _createCurve(address who) internal returns (address t) {
@@ -166,7 +166,7 @@ contract Pad3GangSwapTest is GangFixture {
         assertEq(Pad3GangSwapStore.KIND, KIND_GS);
     }
 
-    /// @dev migrator at SLOT, tokenMigrator at SLOT+1.
+    /// @dev migrator at SLOT, tokenMigrator at SLOT+1, quoteMigrator at SLOT+2.
     function test_layoutPinned() public {
         _open();
         address t = _createGS(creator, 9 ether);
@@ -176,43 +176,51 @@ contract Pad3GangSwapTest is GangFixture {
             address(uint160(uint256(vm.load(address(pad), keccak256(abi.encode(t, uint256(s) + 1)))))),
             address(gsMigrator)
         );
-        assertEq(m.gangSwapMigratorOf(t), address(gsMigrator));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t), address(gsMigrator));
         address c = _createCurve(creator);
         assertEq(uint256(vm.load(address(pad), keccak256(abi.encode(c, uint256(s) + 1)))), 0);
+        address quote = address(quoteTok);
+        bytes32 quoteSlot = keccak256(abi.encode(quote, uint256(s) + 2));
+        assertEq(uint256(vm.load(address(pad), quoteSlot)), 0);
+        vm.mockCall(address(gsMigrator), abi.encodeCall(IGSMigrator.quote, ()), abi.encode(quote));
+        vm.prank(owner);
+        IGangSwapPad(address(pad)).setGangSwapMigratorFor(quote, address(gsMigrator));
+        assertEq(address(uint160(uint256(vm.load(address(pad), quoteSlot)))), address(gsMigrator));
+        assertEq(uint256(vm.load(address(pad), keccak256(abi.encode(address(wbnb), uint256(s) + 2)))), 0);
     }
 
     function test_setGangSwapMigrator_checks() public {
-        assertEq(m.gangSwapMigrator(), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0));
         // closed until set
         vm.prank(creator);
         vm.expectRevert(IGangSwapPad.GangSwapNotOpen.selector);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
 
         vm.prank(creator);
         vm.expectRevert();
-        m.setGangSwapMigrator(address(gsMigrator));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(gsMigrator));
 
         (IGSMigrator unlisted,,,) = _deployGangSwap(false);
         vm.startPrank(owner);
         vm.expectRevert(IGangSwapPad.WrongGangSwapMigrator.selector);
-        m.setGangSwapMigrator(address(unlisted)); // does not list this pad
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(unlisted)); // does not list this pad
         vm.expectRevert(IGangSwapPad.WrongGangSwapMigrator.selector);
-        m.setGangSwapMigrator(address(migrator)); // the Pancake SharedMigrator lists the pad but is not GangSwap's
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(migrator)); // the Pancake SharedMigrator lists the pad but is not GangSwap's
         vm.expectRevert(IGangSwapPad.WrongGangSwapMigrator.selector);
-        m.setGangSwapMigrator(makeAddr("eoa"));
+        IGangSwapPad(address(m)).setGangSwapMigrator(makeAddr("eoa"));
         // answers launchpads(pad) and quote() but its factory / boost / fees are not its own (review 4 #1)
         address stray = address(new StrayMigrator(address(wbnb), false));
         vm.expectRevert(IGangSwapPad.WrongGangSwapMigrator.selector);
-        m.setGangSwapMigrator(stray);
+        IGangSwapPad(address(m)).setGangSwapMigrator(stray);
         // everything right but the quote
         stray = address(new StrayMigrator(makeAddr("otherQuote"), true));
         vm.expectRevert(IGangSwapPad.WrongGangSwapMigrator.selector);
-        m.setGangSwapMigrator(stray);
+        IGangSwapPad(address(m)).setGangSwapMigrator(stray);
 
         vm.expectEmit(address(pad));
         emit IGangSwapPad.GangSwapMigratorSet(address(gsMigrator));
-        m.setGangSwapMigrator(address(gsMigrator));
-        assertEq(m.gangSwapMigrator(), address(gsMigrator));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(gsMigrator));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(gsMigrator));
 
         vm.stopPrank();
         // Config.migrator untouched
@@ -226,23 +234,23 @@ contract Pad3GangSwapTest is GangFixture {
         (IGSMigrator v2,,, IGSFactory factory2) = _deployGangSwap(true);
         vm.prank(creator);
         vm.expectRevert();
-        m.setGangSwapMigrator(address(v2));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(v2));
         vm.prank(owner);
-        m.setGangSwapMigrator(address(v2));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(v2));
         vm.expectEmit(false, true, false, false, address(pad));
         emit IGangSwapPad.GangSwapCreated(address(0), address(v2));
         address t2 = _createGS(creator, 6 ether);
-        assertEq(m.gangSwapMigrator(), address(v2));
-        assertEq(m.gangSwapMigratorOf(t1), address(gsMigrator));
-        assertEq(m.gangSwapMigratorOf(t2), address(v2));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(v2));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t1), address(gsMigrator));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t2), address(v2));
         // the version a creator saw is the one it gets, or nothing
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(IGangSwapPad.GangSwapVersionChanged.selector, address(v2)));
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
         // 0 is no wildcard
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(IGangSwapPad.GangSwapVersionChanged.selector, address(v2)));
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(0));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(0));
         // v1's token graduates through v1 while v2 is the current version
         _graduate(t1);
         (,, address p1,,) = _info(t1);
@@ -250,10 +258,10 @@ contract Pad3GangSwapTest is GangFixture {
 
         // closed: no new token, the old ones still trade and graduate through their own version
         vm.prank(owner);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         vm.prank(creator);
         vm.expectRevert(IGangSwapPad.GangSwapNotOpen.selector);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
         _graduate(t2);
         (uint8 s1,,,,) = _info(t1);
         (uint8 s2,, address p2,,) = _info(t2);
@@ -264,9 +272,9 @@ contract Pad3GangSwapTest is GangFixture {
         assertEq(factory2.getPair(t1, address(wbnb)), address(0));
         assertEq(gsMigrator.padOf(p1), address(pad));
         assertEq(v2.padOf(p2), address(pad));
-        assertEq(m.gangSwapMigratorOf(t1), address(gsMigrator));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t1), address(gsMigrator));
         // a kind-1 token has none
-        assertEq(m.gangSwapMigratorOf(_createCurve(creator)), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(_createCurve(creator)), address(0));
     }
 
     // ---------------------------------------------------------------- create
@@ -332,11 +340,11 @@ contract Pad3GangSwapTest is GangFixture {
         _open();
         vm.prank(creator);
         vm.expectRevert(IGangLaunchpad.BadGradTarget.selector);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 10 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 10 ether, address(gsMigrator));
         address stranger = makeAddr("stranger");
         vm.prank(stranger);
         vm.expectRevert(IGangLaunchpad.NotAgent.selector);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
     }
 
     /// @dev The same create as a kind-1 untaxed WBNB token: same curve record and events but the kind and the migrator.
@@ -379,7 +387,7 @@ contract Pad3GangSwapTest is GangFixture {
         // not outside createWithSalt once vanity is on
         vm.prank(creator);
         vm.expectRevert(Pad3Module.VanityContextRequired.selector);
-        m.createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
+        IGangSwapPad(address(m)).createGangSwap("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator));
     }
 
     function test_createWithAgentWindow() public {
@@ -439,7 +447,7 @@ contract Pad3GangSwapTest is GangFixture {
         address t = _createGS(creator, 6 ether);
         (IGSMigrator v2,,,) = _deployGangSwap(true);
         vm.prank(owner);
-        m.setGangSwapMigrator(address(v2));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(v2));
         address t2 = _createGS(creator, 6 ether);
         for (uint256 i; i < 25; i++) {
             _createCurve(creator);
@@ -485,7 +493,7 @@ contract Pad3GangSwapTest is GangFixture {
 
         // closed, and graduated: compares and passes the check
         vm.prank(owner);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         _graduate(t);
         h.check(p);
         h.compare(h.snap(p, s), h.snap(p, s));

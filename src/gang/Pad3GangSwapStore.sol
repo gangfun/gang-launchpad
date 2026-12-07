@@ -5,10 +5,9 @@ pragma solidity 0.8.28;
 ///        own ERC-7201 namespace
 /// @notice A GangSwap curve token (`kindOf` 4) trades on its curve exactly as a kind-1 token; at graduation it migrates
 ///         through its own GangSwapMigrator, fixed at its create (GangSwapMigrator: a GangSwap pair with a virtual reserve, the rest to its buy-back)
-///         instead of `Config.migrator`, and is never taxed (no `setPair`). Phase 1: WBNB only, no tax, no modules
-///         (spec D2, D3). Kept out of `Config` (shared by the pads and re-declared by every module, spec §5).
-///         Written only by Pad3Module (`setGangSwapMigrator`; `createGangSwap`, per token once), read by CurveLogic3's
-///         graduation (so `buy`'s signature stays as it is, review N8), all in the proxy's storage.
+///         instead of `Config.migrator`, and is never taxed (no `setPair`). It can fund a graduation reward but
+///         binds no other module. Pad3GangSwapModule sets the version for each quote, and CurveLogic3 records it
+///         at creation and reads it at graduation, all in the proxy's storage.
 ///         UPGRADES: members are only ever appended at the end (never reordered, retyped or removed) and SLOT never
 ///         changes; test/gang3/Pad3GangSwap.t.sol pins both.
 library Pad3GangSwapStore {
@@ -17,11 +16,17 @@ library Pad3GangSwapStore {
 
     /// @custom:storage-location erc7201:gang.pad3.gangswap
     struct Layout {
-        /// @dev the GangSwapMigrator (version) NEW tokens get; the owner's to change (0 = createGangSwap closed)
+        /// @dev The version new WBNB tokens get (0 = closed).
         address migrator;
-        /// @dev the version a GangSwap curve token graduates through: `migrator` at its create, never changed after
-        ///      (0 = not a GangSwap token)
+        /// @dev The version a GangSwap curve token graduates through, fixed at create (0 = not a GangSwap token).
         mapping(address token => address) tokenMigrator;
+        /// @dev The version new tokens get for each non-WBNB quote (0 = closed).
+        mapping(address quote => address migrator) quoteMigrator;
+    }
+
+    function migratorFor(address quote, address wbnb) internal view returns (address) {
+        Layout storage l = layout();
+        return quote == wbnb ? l.migrator : l.quoteMigrator[quote];
     }
 
     /// @dev keccak256(abi.encode(uint256(keccak256("gang.pad3.gangswap")) - 1)) & ~bytes32(uint256(0xff))

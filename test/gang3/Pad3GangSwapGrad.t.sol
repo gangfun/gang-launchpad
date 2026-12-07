@@ -106,7 +106,8 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
 
     function _createR(IGangGradRewardBase.GradConfig memory c) internal returns (address t) {
         vm.prank(creator);
-        t = m.createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), c);
+        t = IGangSwapPad(address(m))
+            .createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), c);
     }
 
     function _createR(uint8 entries) internal returns (address) {
@@ -116,7 +117,8 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
     function _refused(IGangGradRewardBase.GradConfig memory c, bytes4 why) internal {
         vm.prank(creator);
         vm.expectRevert(why);
-        m.createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), c);
+        IGangSwapPad(address(m))
+            .createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), c);
     }
 
     function _buyAs(address t, address who, uint256 amount) internal {
@@ -154,7 +156,7 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         assertEq(_wbnb(address(pad)) - held, SEED);
         // everything else is `createGangSwap`'s
         assertEq(p.kindOf(t), KIND_GS);
-        assertEq(m.gangSwapMigratorOf(t), address(gsMigrator));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t), address(gsMigrator));
         assertEq(p.gradTargetOf(t), 9 ether);
         assertEq(p.logoURIOf(t), "logo");
         assertEq(p.tokenVersionOf(t), p.tokenVersionOf(plain));
@@ -263,16 +265,16 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         _refused(_cfg(10), IGangGradRewardBase.GradNotOpen.selector);
         _openBoth();
         vm.prank(owner);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         _refused(_cfg(10), IGangSwapPad.GangSwapNotOpen.selector);
         // 0 is no wildcard while closed or open
         vm.prank(creator);
         vm.expectRevert(IGangSwapPad.GangSwapNotOpen.selector);
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(0), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(0), _cfg(10));
         _open();
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(IGangSwapPad.GangSwapVersionChanged.selector, address(gsMigrator)));
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(0), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(0), _cfg(10));
         // createGangSwap without a reward needs only its own switch; and back
         vm.prank(owner);
         m.setGradReward(false, address(admin), address(0));
@@ -284,13 +286,13 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         _openBoth();
         vm.startPrank(creator);
         vm.expectRevert(IGangLaunchpad.BadGradTarget.selector);
-        m.createGangSwapWithGradReward("S", "S", "", "", 10 ether, address(gsMigrator), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 10 ether, address(gsMigrator), _cfg(10));
         (bool ok,) = address(m).call{value: 1}(_data(9 ether, address(gsMigrator), _cfg(10)));
         assertFalse(ok, "not payable");
         vm.stopPrank();
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(IGangLaunchpad.NotAgent.selector);
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
     }
 
     /// @dev A pull that fails (balance, allowance, short) reverts the whole create: no token, no reward, nothing moved.
@@ -303,15 +305,15 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         c.seed = uint128(dev + 1);
         vm.prank(creator);
         vm.expectRevert();
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), c);
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), c);
         c.seed = type(uint128).max;
         vm.prank(creator);
         vm.expectRevert();
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), c);
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), c);
         vm.startPrank(creator);
         wbnb.approve(address(pad), SEED - 1);
         vm.expectRevert();
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
         wbnb.approve(address(pad), SEED);
         vm.stopPrank();
         // returns true, moves nothing
@@ -372,7 +374,8 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         m.createWithSalt(salt, _data(9 ether, address(gsMigrator), _cfg(0)));
         // not outside it once vanity is on
         vm.expectRevert(Pad3Module.VanityContextRequired.selector);
-        m.createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), _cfg(10));
+        IGangSwapPad(address(m))
+            .createGangSwapWithGradReward("Swap", "GSW", "logo", "meta", 9 ether, address(gsMigrator), _cfg(10));
         uint256 dev = _wbnb(creator);
         address t = m.createWithSalt(salt, data);
         vm.stopPrank();
@@ -754,16 +757,17 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         address t1 = _createR(10);
         (IGSMigrator v2,,, IGSFactory factory2) = _deployGangSwap(true);
         vm.prank(owner);
-        m.setGangSwapMigrator(address(v2));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(v2));
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(IGangSwapPad.GangSwapVersionChanged.selector, address(v2)));
-        m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
+        IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(gsMigrator), _cfg(10));
         vm.prank(creator);
-        address t2 = m.createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(v2), _cfg(10));
-        assertEq(m.gangSwapMigratorOf(t2), address(v2));
+        address t2 =
+            IGangSwapPad(address(m)).createGangSwapWithGradReward("S", "S", "", "", 9 ether, address(v2), _cfg(10));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigratorOf(t2), address(v2));
         // both switches closed: both still graduate through their own version and pay
         vm.startPrank(owner);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         m.setGradReward(false, address(admin), address(0));
         vm.stopPrank();
         address e = _newAgent();
@@ -932,7 +936,7 @@ contract Pad3GangSwapGradTest is Pad3GangSwapTest {
         uint256 n = p.tokenCount();
         h.checkGradCreate(p);
         vm.prank(owner);
-        m.setGangSwapMigrator(address(0));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(0));
         h.checkGradCreate(p); // GangSwap closed
         _open();
         _vanity();

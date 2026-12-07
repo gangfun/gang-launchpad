@@ -29,14 +29,15 @@ interface IPadBucketView {
 /// @dev    From gangswap/, after `forge clean`:
 ///           forge script script/DeployGangSwapV2.s.sol --rpc-url <rpc> --account <keystore> --broadcast
 ///           forge script script/DeployGangSwapV2.s.sol --rpc-url <rpc> --sig "check(address,address)" <migrator> <router>
-///         Env: GANGSWAP_V2_OWNER (migrator owner), GANGSWAP_V2_WBNB, GANGSWAP_V2_FEE_BUCKET (SharedPlatformFeeBucket).
-///         Optional GANGSWAP_V2_PAD checks that the pad uses the same fee bucket.
+///         Env: GANGSWAP_V2_OWNER (migrator owner), GANGSWAP_V2_FEE_BUCKET (SharedPlatformFeeBucket).
+///         GANGSWAP_V2_WBNB can override the chain default when GANGSWAP_QUOTE is unset.
+///         Optional GANGSWAP_QUOTE defaults to the chain's WBNB. GANGSWAP_V2_PAD checks the pad's fee bucket.
 contract DeployGangSwapV2 is Script {
     function run() external returns (address migrator, address boost, address fees, address factory, address router) {
         address owner = vm.envAddress("GANGSWAP_V2_OWNER");
-        address wbnb = vm.envAddress("GANGSWAP_V2_WBNB");
+        address quote = _quote();
         address bucket = vm.envAddress("GANGSWAP_V2_FEE_BUCKET");
-        require(owner != address(0) && wbnb.code.length > 0 && bucket.code.length > 0, "bad env");
+        require(owner != address(0) && quote.code.length > 0 && bucket.code.length > 0, "bad env");
 
         _startBroadcast();
         (, address deployer,) = vm.readCallers();
@@ -46,11 +47,11 @@ contract DeployGangSwapV2 is Script {
         address fAddr = vm.computeCreateAddress(deployer, n + 2);
         address facAddr = vm.computeCreateAddress(deployer, n + 3);
 
-        migrator = address(new GangSwapV2Migrator(owner, facAddr, bAddr, wbnb));
-        boost = address(new GangSwapV2Boost(mAddr, wbnb, facAddr));
-        fees = address(new GangSwapV2Fees(facAddr, mAddr, bucket, wbnb, bAddr));
+        migrator = address(new GangSwapV2Migrator(owner, facAddr, bAddr, quote));
+        boost = address(new GangSwapV2Boost(mAddr, quote, facAddr));
+        fees = address(new GangSwapV2Fees(facAddr, mAddr, bucket, quote, bAddr));
         factory = deployCode("GangSwapV2Pair.sol:GangSwapV2Factory", abi.encode(mAddr, fAddr));
-        router = deployCode("GangSwapV2Router.sol:GangSwapV2Router", abi.encode(factory, wbnb));
+        router = deployCode("GangSwapV2Router.sol:GangSwapV2Router", abi.encode(factory, quote));
         vm.stopBroadcast();
 
         require(migrator == mAddr && boost == bAddr && fees == fAddr && factory == facAddr, "address prediction");
@@ -67,9 +68,9 @@ contract DeployGangSwapV2 is Script {
     function check(address migrator, address router) public view {
         GangSwapV2Migrator m = GangSwapV2Migrator(migrator);
         IGangSwapV2Factory factory = m.factory();
-        address wbnb = vm.envAddress("GANGSWAP_V2_WBNB");
+        address quote = _quote();
         address owner = m.owner();
-        require(owner == vm.envAddress("GANGSWAP_V2_OWNER") && m.quote() == wbnb, "migrator owner / quote");
+        require(owner == vm.envAddress("GANGSWAP_V2_OWNER") && m.quote() == quote, "migrator owner / quote");
         // mainnet: the Safe; the BSC testnet's set is owned by its deployer
         require(block.chainid == 97 || owner.code.length > 0, "migrator owner has no code");
         require(m.wired(), "not wired");
@@ -83,14 +84,26 @@ contract DeployGangSwapV2 is Script {
         }
         // a fee bucket answers these; WBNB, a Safe or an EOA does not (its own getters revert here)
         IBucketView(bucket).operators(address(fees));
-        IBucketView(bucket).accruedQuote(wbnb);
+        IBucketView(bucket).accruedQuote(quote);
 
         require(
-            IRouterView(router).factory() == address(factory) && IRouterView(router).WETH() == wbnb, "router wiring"
+            IRouterView(router).factory() == address(factory) && IRouterView(router).WETH() == quote, "router wiring"
         );
         // pairFor's constant in the router's own code: PUSH32 <hash>, exactly once
         bytes memory needle = abi.encodePacked(hex"7f", factory.INIT_CODE_PAIR_HASH());
         require(_count(router.code, needle) == 1, "router init code hash");
+    }
+
+    function _quote() private view returns (address) {
+        address quote = vm.envOr("GANGSWAP_QUOTE", address(0));
+        if (quote != address(0)) return quote;
+        if (block.chainid == 56) {
+            return vm.envOr("GANGSWAP_V2_WBNB", 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c);
+        }
+        if (block.chainid == 97) {
+            return vm.envOr("GANGSWAP_V2_WBNB", 0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd);
+        }
+        return vm.envAddress("GANGSWAP_V2_WBNB");
     }
 
     /// @dev The key from env when given (DEPLOYER_PRIVATE_KEY, never printed), else --account / --private-key.

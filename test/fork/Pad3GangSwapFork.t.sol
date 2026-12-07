@@ -145,11 +145,11 @@ contract Pad3GangSwapForkTest is Test {
         _deployGangSwap();
         vm.record();
         vm.prank(M.OWNER_SAFE);
-        m.setGangSwapMigrator(address(mig));
+        IGangSwapPad(address(m)).setGangSwapMigrator(address(mig));
         (, bytes32[] memory writes) = vm.accesses(PAD3);
         assertEq(writes.length, 1, "only the GangSwap namespace");
         assertEq(writes[0], Pad3GangSwapStore.SLOT);
-        assertEq(m.gangSwapMigrator(), address(mig));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(mig));
 
         address creator = _actor();
         address t = _saltCreate(creator, "Swap", _gsData());
@@ -232,7 +232,7 @@ contract Pad3GangSwapForkTest is Test {
         address regImpl = up.regImpl();
         vm.prank(M.OWNER_SAFE);
         ProxyAdmin(regAdmin).upgradeAndCall(ITransparentUpgradeableProxy(M.PAD_REGISTRY), regImpl, "");
-        assertEq(m.gangSwapMigrator(), address(0), "closed after the upgrade");
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0), "closed after the upgrade");
     }
 
     /// @dev A later upgrade, with GangSwap open and a graduated and a curve GangSwap token: the script passes it, and
@@ -298,14 +298,14 @@ contract Pad3GangSwapForkTest is Test {
         vm.expectRevert(abi.encodeWithSelector(OpenGangSwap.Check.selector, "the list step is not on chain yet"));
         o.runWith(PAD3, address(mig), address(gsRouter), true, false, 0);
         o.runWith(PAD3, address(mig), address(gsRouter), false, false, 0);
-        assertEq(m.gangSwapMigrator(), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0));
         vm.prank(M.OWNER_SAFE);
         mig.addLaunchpad(PAD3);
         address bucketOwner = bucket.owner();
         vm.prank(bucketOwner);
         bucket.setOperator(address(fees), true);
         o.runWith(PAD3, address(mig), address(gsRouter), true, false, 0);
-        assertEq(m.gangSwapMigrator(), address(0));
+        assertEq(IGangSwapPad(address(m)).gangSwapMigrator(), address(0));
     }
 
     // ---------------------------------------------------------------- the token
@@ -477,8 +477,10 @@ contract Pad3GangSwapForkTest is Test {
     function _noTax() internal pure returns (IGangLaunchpad.TaxConfig memory) {}
 
     function _gsData() internal view returns (bytes memory) {
-        return
-            abi.encodeCall(IGangSwapPad.createGangSwap, ("Swap", "GSF", "", "meta", uint256(G), m.gangSwapMigrator()));
+        return abi.encodeCall(
+            IGangSwapPad.createGangSwap,
+            ("Swap", "GSF", "", "meta", uint256(G), IGangSwapPad(address(m)).gangSwapMigrator())
+        );
     }
 
     function _saltCreate(address creator, string memory name, bytes memory data) internal returns (address t) {

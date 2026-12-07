@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Script, console} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
+import {StdCheats} from "forge-std/StdCheats.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
@@ -39,12 +40,12 @@ interface IOpenV2Fees is IOpenFees {
 
 /// @title OpenGangSwapV2: the two owner batches that open GangSwap v2 on GangLaunchpad 3.0
 /// @notice GANGSWAP_STEP=list: `addLaunchpad(pad)` on the migrator and the fee contract as an operator of the fee bucket
-///         (whichever is missing). GANGSWAP_STEP=open: `setGangSwapMigrator`, effective at once for NEW tokens; refused
+///         (whichever is missing). GANGSWAP_STEP=open: set the quote's migrator for new tokens; refused
 ///         unless the list step is on chain. Open only once the GangSwap v2 integrations are ready (not checked here).
 ///         Before anything is printed or sent:
 ///         - the deployed migrator, boost, fees, factory and router are this build's code, byte for byte (references
 ///           deployed here from gangswap/out with the same constructor arguments) and were created with this build's
-///           creation code and those arguments, point at each other, and take the pad's WBNB and fee bucket; every owner
+///           creation code and those arguments, point at each other, and take the selected quote and the pad's fee bucket; every owner
 ///           is the same account (mainnet: the Safe), nothing pending; the migrator lists no other registered pad;
 ///         - open: every older version with tokens keeps its fee contract as a bucket operator;
 ///         - both steps rehearse creation, registry lookup, graduation, boost and swaps at the router quote. The bucket
@@ -54,8 +55,10 @@ interface IOpenV2Fees is IOpenFees {
 /// @dev Env: GANG_PAD3, GANGSWAP_MIGRATOR, GANGSWAP_ROUTER, GANGSWAP_STEP, GANGSWAP_DEPLOY_TXS (DeployGangSwapV2's five
 ///      transactions, in its order: migrator,boost,fees,factory,router); GANGSWAP_REPLACE=true to replace a version
 ///      already set (its fee contract must stay a bucket operator); DEPLOYER_PRIVATE_KEY on testnet only.
+///      Optional GANGSWAP_QUOTE defaults to the pad's WBNB. Other quotes require a fixed graduation amount
+///      in the pad's QuoteRegistry. The rehearsal does not supply a reference pool.
 ///      `forge build --root gangswap --force` first, from a clean checkout. Mainnet batches: re-run right before the Safe signs.
-contract OpenGangSwapV2 is Script {
+contract OpenGangSwapV2 is Script, StdCheats {
     /// @dev The mainnet GangLaunchpad 3.0 proxy.
     address internal constant MAINNET_PAD3 = 0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29;
     uint256 internal constant G = 6 ether;
@@ -75,6 +78,7 @@ contract OpenGangSwapV2 is Script {
         address factory;
         address router;
         address bucket;
+        address quote;
     }
 
     function run() external {
@@ -92,28 +96,45 @@ contract OpenGangSwapV2 is Script {
             vm.envAddress("GANGSWAP_ROUTER"),
             open,
             vm.envOr("GANGSWAP_REPLACE", false),
-            block.chainid == 97 ? vm.envOr("DEPLOYER_PRIVATE_KEY", uint256(0)) : 0
+            block.chainid == 97 ? vm.envOr("DEPLOYER_PRIVATE_KEY", uint256(0)) : 0,
+            vm.envOr("GANGSWAP_QUOTE", address(0))
         );
     }
 
     /// @dev `run` with its inputs passed in (tests: no process-wide env between parallel tests).
     function runWith(address pad, address migrator, address router, bool open, bool replace, uint256 pk) public {
+        runWith(pad, migrator, router, open, replace, pk, address(0));
+    }
+
+    function runWith(address pad, address migrator, address router, bool open, bool replace, uint256 pk, address quote)
+        public
+    {
         bool mainnet = block.chainid == 56;
         if (!mainnet && block.chainid != 97) revert Check("chain: BSC mainnet or testnet only");
         if (mainnet && pad != MAINNET_PAD3) revert Check("GANG_PAD3 is not the mainnet 3.0 proxy");
         address owner = Ownable(pad).owner();
         if (mainnet && owner != M.OWNER_SAFE) revert Check("pad owner is not the Safe");
+        GangLaunchpad3 p = GangLaunchpad3(payable(pad));
+        address wbnb = p.wbnb();
+        if (quote == address(0)) quote = wbnb;
+        if (quote != wbnb && p.quoteRegistry().graduationAmount(quote) == 0) {
+            revert Check("GANGSWAP_QUOTE needs a fixed graduation amount in the QuoteRegistry");
+        }
         if (_buildHash() != BUILD) revert Check("gangswap/out is not this commit's build");
-        _checkCurrent(pad, migrator, open, replace);
-        Version memory v = _version(pad, migrator, router, owner);
+        _checkCurrent(pad, quote, migrator, open, replace);
+        Version memory v = _version(pad, migrator, router, owner, quote);
         (address[] memory to, bytes[] memory data) = _batch(pad, v, open);
         if (open) _checkOldVersions(pad, v);
 
         uint256 snap = vm.snapshotState();
         _send(to, data, owner);
         if (!open) {
+            bytes memory setData = _setMigratorData(pad, v);
             vm.prank(owner);
-            IGangSwapPad(pad).setGangSwapMigrator(migrator);
+            (bool ok, bytes memory result) = pad.call(setData);
+            if (!ok) {
+                assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
+            }
         }
         _checkOpen(pad, v);
         _rehearse(pad, v, owner);
@@ -130,7 +151,9 @@ contract OpenGangSwapV2 is Script {
         }
         console.log(
             open
-                ? "\n=== Safe batch: open GangSwap v2 (setGangSwapMigrator, effective at once) ==="
+                ? (v.quote == GangLaunchpad3(payable(pad)).wbnb()
+                        ? "\n=== Safe batch: open GangSwap v2 (setGangSwapMigrator, effective at once) ==="
+                        : "\n=== Safe batch: open GangSwap v2 (setGangSwapMigratorFor, effective at once) ===")
                 : "\n=== Safe batch: list GangSwap v2 (createGangSwap stays as it is) ==="
         );
         if (open) {
@@ -140,8 +163,20 @@ contract OpenGangSwapV2 is Script {
     }
 
     // ---------------------------------------------------------------- checks
-    function _checkCurrent(address pad, address migrator, bool open, bool replace) internal view {
-        (bool ok, bytes memory ret) = pad.staticcall(abi.encodeCall(IGangSwapPad.gangSwapMigrator, ()));
+    function _migratorData(address pad, address quote) internal view returns (bytes memory) {
+        return quote == GangLaunchpad3(payable(pad)).wbnb()
+            ? abi.encodeCall(IGangSwapPad.gangSwapMigrator, ())
+            : abi.encodeCall(IGangSwapPad.gangSwapMigratorFor, (quote));
+    }
+
+    function _setMigratorData(address pad, Version memory v) internal view returns (bytes memory) {
+        return v.quote == GangLaunchpad3(payable(pad)).wbnb()
+            ? abi.encodeCall(IGangSwapPad.setGangSwapMigrator, (v.migrator))
+            : abi.encodeCall(IGangSwapPad.setGangSwapMigratorFor, (v.quote, v.migrator));
+    }
+
+    function _checkCurrent(address pad, address quote, address migrator, bool open, bool replace) internal view {
+        (bool ok, bytes memory ret) = pad.staticcall(_migratorData(pad, quote));
         if (!ok || ret.length != 32) revert Check("pad does not serve GangSwap: upgrade it first");
         address current = abi.decode(ret, (address));
         if (current == address(0)) return;
@@ -176,15 +211,15 @@ contract OpenGangSwapV2 is Script {
     }
 
     /// @dev The version's contracts, read from the migrator; each one this build's code, wired to the others.
-    function _version(address pad, address migrator, address router, address owner)
+    function _version(address pad, address migrator, address router, address owner, address quote)
         internal
         returns (Version memory v)
     {
         GangLaunchpad3 p = GangLaunchpad3(payable(pad));
-        address wbnb = p.wbnb();
         if (migrator.code.length == 0 || router.code.length == 0) revert Check("GANGSWAP_MIGRATOR / GANGSWAP_ROUTER");
         IOpenMigrator m = IOpenMigrator(migrator);
         v.migrator = migrator;
+        v.quote = quote;
         v.router = router;
         v.factory = m.factory();
         v.boost = m.boost();
@@ -199,19 +234,19 @@ contract OpenGangSwapV2 is Script {
                 || _pending(v.bucket) != address(0)
         ) revert Check("an ownership transfer is pending");
 
-        _sameCode(0, migrator, abi.encode(owner, v.factory, v.boost, wbnb));
-        _sameCode(1, v.boost, abi.encode(migrator, wbnb, v.factory));
-        _sameCode(2, v.fees, abi.encode(v.factory, migrator, v.bucket, wbnb, v.boost));
+        _sameCode(0, migrator, abi.encode(owner, v.factory, v.boost, quote));
+        _sameCode(1, v.boost, abi.encode(migrator, quote, v.factory));
+        _sameCode(2, v.fees, abi.encode(v.factory, migrator, v.bucket, quote, v.boost));
         _sameCode(3, v.factory, abi.encode(migrator, v.fees));
-        _sameCode(4, router, abi.encode(v.factory, wbnb));
+        _sameCode(4, router, abi.encode(v.factory, quote));
         IOpenV2Fees fees = IOpenV2Fees(v.fees);
         if (
             fees.boost() != v.boost || fees.migrator() != migrator || fees.factory() != v.factory
-                || fees.quote() != wbnb
+                || fees.quote() != quote
         ) {
             revert Check("fees wiring");
         }
-        if (m.quote() != wbnb || !m.wired()) revert Check("migrator quote / wired");
+        if (m.quote() != quote || !m.wired()) revert Check("migrator quote / wired");
         _checkRouterHash(router, v.factory);
         // The migrator must not list any other registered pad.
         address[] memory pads = GangPadRegistry(address(p.padRegistry())).pads();
@@ -288,7 +323,7 @@ contract OpenGangSwapV2 is Script {
             if (!listed || !operator) revert Check("the list step is not on chain yet");
             to = new address[](1);
             data = new bytes[](1);
-            (to[0], data[0]) = (pad, abi.encodeCall(IGangSwapPad.setGangSwapMigrator, (v.migrator)));
+            (to[0], data[0]) = (pad, _setMigratorData(pad, v));
             return (to, data);
         }
         if (listed && operator) revert Check("already listed: go on with GANGSWAP_STEP=open");
@@ -315,7 +350,10 @@ contract OpenGangSwapV2 is Script {
     }
 
     function _checkOpen(address pad, Version memory v) internal view {
-        if (IGangSwapPad(pad).gangSwapMigrator() != v.migrator) revert Check("read back: gangSwapMigrator");
+        (bool ok, bytes memory ret) = pad.staticcall(_migratorData(pad, v.quote));
+        if (!ok || ret.length != 32 || abi.decode(ret, (address)) != v.migrator) {
+            revert Check("read back: gangSwapMigrator");
+        }
         if (!IOpenMigrator(v.migrator).launchpads(pad)) revert Check("read back: launchpads");
         if (!SharedPlatformFeeBucket(v.bucket).operators(v.fees)) revert Check("read back: bucket operator");
     }
@@ -323,7 +361,6 @@ contract OpenGangSwapV2 is Script {
     // ---------------------------------------------------------------- the rehearsal (simulation only)
     function _rehearse(address pad, Version memory v, address owner) internal {
         GangLaunchpad3 p = GangLaunchpad3(payable(pad));
-        address wbnb = p.wbnb();
         address who = makeAddr("gangswap rehearsal");
         address registry = address(p.agentIdRegistry());
         vm.startPrank(owner);
@@ -331,35 +368,42 @@ contract OpenGangSwapV2 is Script {
         if (p.walletCapEnabled()) p.setWalletCapEnabled(false);
         vm.stopPrank();
 
-        address t = _create(pad, v.migrator, who);
+        address t = _create(pad, v, who);
         if (p.kindOf(t) != Pad3GangSwapStore.KIND || IGangSwapPad(pad).gangSwapMigratorOf(t) != v.migrator) {
             revert Check("rehearsal: create");
         }
         (address rp, uint8 kind) = GangPadRegistry(address(p.padRegistry())).lookup(t);
         if (rp != pad || kind != Pad3GangSwapStore.KIND) revert Check("rehearsal: the registry does not know kind 4");
 
-        vm.deal(who, 20 ether);
-        vm.startPrank(who, who);
-        IOpenWbnb(wbnb).deposit{value: 14 ether}();
-        IERC20(wbnb).approve(pad, 2 * G);
-        p.buy(t, 2 * G, 0);
-        vm.stopPrank();
-        (uint8 st,, address pair,,) = p.getTokenInfo(t);
-        if (st != 4 || pair == address(0) || IOpenFactory(v.factory).getPair(t, wbnb) != pair) {
-            revert Check("rehearsal: graduation");
-        }
-        _rehearseFees(v, pair, t, wbnb, who);
+        _rehearseTrade(p, v, t, who);
     }
 
-    function _rehearseFees(Version memory v, address pair, address t, address wbnb, address who) internal {
+    function _rehearseTrade(GangLaunchpad3 p, Version memory v, address t, address who) internal {
+        bool wrapped = v.quote == p.wbnb();
+        uint256 target = wrapped ? G : Pad3Module(payable(address(p))).graduationAmountFor(v.quote, address(0), G);
+        if (wrapped) vm.deal(who, 20 ether);
+        else deal(v.quote, who, 3 * target);
+        vm.startPrank(who, who);
+        if (wrapped) IOpenWbnb(v.quote).deposit{value: 14 ether}();
+        IERC20(v.quote).approve(address(p), 2 * target);
+        p.buy(t, 2 * target, 0);
+        vm.stopPrank();
+        (uint8 st,, address pair,,) = p.getTokenInfo(t);
+        if (st != 4 || pair == address(0) || IOpenFactory(v.factory).getPair(t, v.quote) != pair) {
+            revert Check("rehearsal: graduation");
+        }
+        _rehearseFees(v, pair, t, target / 6, who);
+    }
+
+    function _rehearseFees(Version memory v, address pair, address t, uint256 tradeAmount, address who) internal {
         IOpenBoost boost = IOpenBoost(v.boost);
         (address bp,,, uint128 total, uint128 left) = boost.boosts(t);
         if (bp != pair || total == 0 || left != total) revert Check("rehearsal: boost");
         boost.step(t);
 
-        _swap(v.router, wbnb, t, 1 ether, who);
-        _swap(v.router, t, wbnb, IERC20(t).balanceOf(who), who);
-        _collectPlatform(v, pair, t, wbnb, false);
+        _swap(v.router, v.quote, t, tradeAmount, who);
+        _swap(v.router, t, v.quote, IERC20(t).balanceOf(who), who);
+        _collectPlatform(v, pair, t, v.quote, false);
 
         (, uint64 lastStepAt,,, uint128 remaining) = boost.boosts(t);
         if (remaining == 0) revert Check("rehearsal: boost");
@@ -369,48 +413,56 @@ contract OpenGangSwapV2 is Script {
             (, lastStepAt,,, remaining) = boost.boosts(t);
         }
         vm.warp(uint256(lastStepAt) + IOpenV2Fees(v.fees).GRACE() + 1);
-        _collectPlatform(v, pair, t, wbnb, true);
+        _collectPlatform(v, pair, t, v.quote, true);
 
-        _swap(v.router, wbnb, t, 1 ether, who);
-        _swap(v.router, t, wbnb, IERC20(t).balanceOf(who), who);
-        _claim(v, pair, t, wbnb, who);
+        _swap(v.router, v.quote, t, tradeAmount, who);
+        _swap(v.router, t, v.quote, IERC20(t).balanceOf(who), who);
+        _claim(v, pair, t, v.quote, who);
     }
 
-    function _collectPlatform(Version memory v, address pair, address token, address wbnb, bool closing) internal {
+    function _collectPlatform(Version memory v, address pair, address token, address quote, bool closing) internal {
         IOpenV2Fees fees = IOpenV2Fees(v.fees);
         SharedPlatformFeeBucket bucket = SharedPlatformFeeBucket(v.bucket);
-        uint256 accrued = bucket.accruedQuote(wbnb);
+        uint256 accrued = bucket.accruedQuote(quote);
         uint256 parked = fees.pendingPlatform();
         uint256 got = fees.collect(pair);
         if (
-            (!closing && got == 0) || parked + got == 0 || bucket.accruedQuote(wbnb) - accrued != parked + got
+            (!closing && got == 0) || parked + got == 0 || bucket.accruedQuote(quote) - accrued != parked + got
                 || fees.pendingPlatform() != 0 || fees.creatorFeeOf(token) != 0 || fees.windowClosed(token) != closing
         ) revert Check(closing ? "rehearsal: closing fees" : "rehearsal: window fees");
     }
 
-    function _claim(Version memory v, address pair, address token, address wbnb, address who) internal {
+    function _claim(Version memory v, address pair, address token, address quote, address who) internal {
         IOpenV2Fees fees = IOpenV2Fees(v.fees);
         SharedPlatformFeeBucket bucket = SharedPlatformFeeBucket(v.bucket);
-        uint256 accrued = bucket.accruedQuote(wbnb);
-        uint256 had = IERC20(wbnb).balanceOf(who);
+        uint256 accrued = bucket.accruedQuote(quote);
+        uint256 had = IERC20(quote).balanceOf(who);
         uint256 amount = IOpenV2Pair(pair).feeAccrued();
         uint256 creatorShare = amount * 7000 / 10_000;
         vm.prank(who);
         uint256 paid = fees.claim(token, who);
         if (
-            creatorShare == 0 || paid != creatorShare || IERC20(wbnb).balanceOf(who) - had != creatorShare
-                || bucket.accruedQuote(wbnb) - accrued != amount - creatorShare || fees.pendingPlatform() != 0
+            creatorShare == 0 || paid != creatorShare || IERC20(quote).balanceOf(who) - had != creatorShare
+                || bucket.accruedQuote(quote) - accrued != amount - creatorShare || fees.pendingPlatform() != 0
                 || fees.creatorFeeOf(token) != 0 || IOpenV2Pair(pair).feeAccrued() != 0
         ) revert Check("rehearsal: creator claim");
     }
 
-    function _create(address pad, address migrator, address who) internal returns (address t) {
+    function _create(address pad, Version memory v, address who) internal returns (address t) {
         Pad3Module m = Pad3Module(payable(pad));
-        bytes memory data = abi.encodeCall(IGangSwapPad.createGangSwap, ("Rehearsal", "GSR", "", "", G, migrator));
+        bytes memory data = v.quote == GangLaunchpad3(payable(pad)).wbnb()
+            ? abi.encodeCall(IGangSwapPad.createGangSwap, ("Rehearsal", "GSR", "", "", G, v.migrator))
+            : abi.encodeCall(
+                IGangSwapPad.createGangSwapQuoted, ("Rehearsal", "GSR", "", "", v.quote, address(0), G, v.migrator)
+            );
         address f = m.vanityDeployer();
         if (f == address(0)) {
             vm.prank(who, who);
-            return IGangSwapPad(pad).createGangSwap("Rehearsal", "GSR", "", "", G, migrator);
+            (bool ok, bytes memory result) = pad.call(data);
+            if (!ok) {
+                assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
+            }
+            return abi.decode(result, (address));
         }
         bytes32 hash = Pad3VanityDeployer(f).tokenInitCodeHash("Rehearsal", "GSR", "", address(0), 0, 0, false);
         (bytes32 salt,) = Pad3VanitySalt.find(f, who, hash);
@@ -441,7 +493,11 @@ contract OpenGangSwapV2 is Script {
             '{"version":"1.0","chainId":"',
             mainnet ? "56" : "97",
             '","createdAt":0,"meta":{"name":"gang: ',
-            open ? "open GangSwap v2 (setGangSwapMigrator)" : "list GangSwap v2 (addLaunchpad, fee operator)",
+            open
+                ? (bytes4(data[0]) == IGangSwapPad.setGangSwapMigratorFor.selector
+                        ? "open GangSwap v2 (setGangSwapMigratorFor)"
+                        : "open GangSwap v2 (setGangSwapMigrator)")
+                : "list GangSwap v2 (addLaunchpad, fee operator)",
             '","txBuilderVersion":"1.16.5","createdFromSafeAddress":"',
             vm.toString(safe),
             '"},"transactions":['
