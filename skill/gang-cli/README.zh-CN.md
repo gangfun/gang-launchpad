@@ -28,7 +28,7 @@
 
 **Agent 专属窗口（0.49.0+，GangLaunchpad 3.0；哪条链能用由 pad 决定，CLI 构建交易前会先问 pad）：** `gang create … --agent-window <1-1440>` 建一个曲线币，建币区块之后这么多分钟（`openAt`）对所有钱包开放。开放前只有持 Agent ID 的钱包能在曲线上买卖，每个钱包受 1% 上限；`openAt` 起任何钱包都能买卖，包括合约和聚合器，而且没有 1% 上限，一个买家就能把剩下的曲线买到毕业。窗口在建币时写死，之后谁都改不了、延不了、撤不了；不带这个参数就永远 agent 专属。所有曲线发币方式都能带（`--grad`、`--promote`、`--vault`、`--base`、`--grad-reward`、一条命令发射），`--fair` / `--fly` 不能带。和 `--grad-reward` 一起用时：开放后奖励池可能被一个大户拿走，名单只计持 Agent ID 的钱包的买入。`gang info` / `gang status` 显示 `agentWindow`（`openAt`、`opensIn`、`open`、`walletCap`），买卖预览里也有。**开放后任何钱包都能用：** `gang buy --token 0x… --amount <报价币数量> --from <你的地址> --calldata` 先输出授权交易，再跑一次输出买入交易，用你自己的钱包签名发送即可，不需要 Agent ID，也不需要 Agentic Wallet；`gang sell … --from <你的地址> --calldata` 同理。`openAt` 之前、或者没有窗口的币，会被拒绝。
 
-**GangSwap** 是 GangLaunchpad 3.0 的可选毕业场所。用 `gang create … --venue gangswap [--quote WBNB|GANG] [--grad 6|9|12|15]` 创建。默认计价币是 WBNB。GANG 在 pad 开放的 BSC 测试网（`--testnet`）可用。计价币和毕业场所在创建时固定。GANG 毕业目标按所选 BNB 档位和 QuoteRegistry 的固定额度计算，不填 `--ref-pool`。
+**GangSwap** 是 GangLaunchpad 3.0 的可选毕业场所。用 `gang create … --venue gangswap [--quote WBNB|GANG] [--grad 6|9|12|15]` 创建。默认计价币是 WBNB。GANG 在 pad 开放的 BSC 主网和测试网可用。计价币和毕业场所在创建时固定。GANG 毕业目标按所选 BNB 档位和 QuoteRegistry 的固定额度计算，不填 `--ref-pool`。
 
 曲线无税，交易收取 1% 的计价币手续费。毕业时启动定时回购并销毁。v2 交易对买卖都收取 1% 的计价币手续费。回购期间、最后一步后的 60 秒内及此后的首次归集，手续费全归平台。之后归集按 70% 归创建者、30% 归平台分配。v1 交易对买入时收取 1% WBNB 手续费，70% 归创建者、30% 归平台，卖出时收取 1% 代币手续费并销毁。
 

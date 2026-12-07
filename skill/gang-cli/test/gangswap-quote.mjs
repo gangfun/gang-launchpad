@@ -19,6 +19,11 @@ test('GangSwap deployments are scoped to the network and quote', async () => {
   assert.deepEqual(GANGSWAP_VERSIONS.mainnet.GANG.map((v) => v.migrator), ['0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C'])
   const closed = { ...mainnet, read: async (_at, _abi, fn) => ({ gangSwapMigratorFor: zeroAddress })[fn] }
   assert.match((await gangSwapSupport(closed, GANG_QUOTE.mainnet)).why, /not open on mainnet/)
+  const [mainGang] = GANGSWAP_VERSIONS.mainnet.GANG
+  const live = (migrator) => ({ ...mainnet, read: async (_at, _abi, fn) => ({ gangSwapMigratorFor: migrator, gangSwapMigratorOf: zeroAddress, quoteRegistry: mainnet.pad, graduationAmount: 11450000n * 10n ** 18n })[fn] })
+  const open = await gangSwapSupport(live(mainGang.migrator), GANG_QUOTE.mainnet)
+  assert.equal(open.open, true, JSON.stringify(open))
+  assert.match((await gangSwapSupport(live(gang.migrator), GANG_QUOTE.mainnet)).why, /version changed/)
   const reads = []
   const ctx = { ...testnet, read: async (_at, _abi, fn, args) => {
     reads.push([fn, args])

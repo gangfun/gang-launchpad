@@ -2306,7 +2306,7 @@ esac
       assert.equal(world.uploads, undefined)
     }
     await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
-    world = { ...fresh(), gang: true, gangMigrator: zeroAddress } // the mainnet pad has GANG closed
+    world = { ...fresh(), gang: true } // mainnet: this file empties the mainnet GANG table, so the CLI refuses before any read
     await refused(runV3('create', io({ name: 'G', symbol: 'GSW', venue: 'gangswap', from: ME, calldata: true, quote: 'GANG' })), /^GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet/)
   })
 

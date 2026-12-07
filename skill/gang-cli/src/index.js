@@ -726,7 +726,7 @@ AGENT WINDOW (GangLaunchpad 3.0, 0.49.0+; the pad says whether it is open):
 GANGSWAP (an optional graduation venue on GangLaunchpad 3.0):
   gang create … --venue gangswap [--quote WBNB|GANG] [--grad 6|9|12|15] [--agent-window <1-1440>] [--grad-reward <seed> …]
                                          The quote and venue are fixed at create. WBNB is the default. GANG is open on BSC
-                                         testnet where the pad serves it. The GANG graduation target uses the QuoteRegistry’s
+                                         mainnet and testnet where the pad serves it. The GANG graduation target uses the QuoteRegistry’s
                                          fixed amount for the selected BNB tier. Omit --ref-pool. The curve is untaxed.
                                          A scheduled buy-back and burn starts at graduation. v2 buys and sells pay 1% in
                                          the quote. Fees go to the platform during the buy-back, for 60 seconds after its
