@@ -244,7 +244,7 @@ async function build(ctx, p, { rawOnly, summarize, revertOf }) {
           return failOut({
             step: 'pool-buy', error: 'not enough BNB for this buy (native BNB must also cover gas)',
             haveBnb: formatUnits(native, 18), needBnb: p.amount, reserveForGas: formatUnits(GAS_RESERVE, 18),
-            hint: `add --use-quote to pay from ${p.useQuoteSymbol ?? quoteSymbol} instead`,
+            hint: quoteWbnb && !p.useQuoteSymbol ? 'add --use-quote to pay from WBNB instead' : `drop --pay-bnb to pay with ${p.useQuoteSymbol ?? quoteSymbol}`,
           })
         }
         call = { functionName: 'poolBuyBNB', args: [token, quote, minOut, deadline] }

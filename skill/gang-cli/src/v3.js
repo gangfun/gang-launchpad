@@ -585,7 +585,7 @@ export async function runV3(sub, { opt, flag, out, fail, summarize, resolveLogo,
       const support = await gangSwapSupport(ctx, gsQuote)
       if (support.unread) fail('could not check the pad for GangSwap (RPC error)', { pad: ctx.pad, detail: support.unread, retry: 'same command again' })
       if (gsQuoted && !testnet && support.why === 'GANG GangSwap is not open on mainnet yet') {
-        fail('GANG GangSwap is not open on mainnet yet: drop --quote GANG (WBNB GangSwap is available) or use --testnet', { pad: ctx.pad })
+        fail('GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet', { pad: ctx.pad })
       }
       if (!support.open) fail(support.why, { pad: ctx.pad, ...(support.migrator && { migrator: support.migrator }), hint: support.migrator ? 'update the CLI to use the current GangSwap deployment' : 'leave --venue out: the token then graduates into PancakeSwap', ...(flag('grad-reward') && { funds: fundsNote(ctx.pad, gsQuoteSymbol) }) })
       gsMigrator = support.migrator

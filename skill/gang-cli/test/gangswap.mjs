@@ -2306,7 +2306,7 @@ esac
     }
     await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
     const mainnet = await cli(['create', '--name', 'G', '--symbol', 'GSW', '--venue', 'gangswap', '--quote', 'GANG', '--calldata'])
-    assert.equal(mainnet.error, 'GANG GangSwap is not open on mainnet yet: drop --quote GANG (WBNB GangSwap is available) or use --testnet')
+    assert.equal(mainnet.error, 'GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet')
   })
 
   await test('GANG pool trades use the GANG router, BNB legs use PancakeSwap, and fees pay GANG', async () => {
@@ -2329,7 +2329,7 @@ esac
     assert.equal(bnb.converts, `BNB→GANG only; does not buy ${GS2}`)
     world.native = 0n
     const unfunded = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true })
-    assert.equal(unfunded.hint, 'add --use-quote to pay from tGANG instead')
+    assert.equal(unfunded.hint, 'drop --pay-bnb to pay with tGANG')
     world.native = 10n * E18
     const sell = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
     assert.equal(sell.function, 'swapExactTokensForTokens')
