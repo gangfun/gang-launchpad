@@ -2307,8 +2307,7 @@ esac
     }
     await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
     world = { ...fresh(), gang: true, gangMigrator: zeroAddress } // the mainnet pad has GANG closed
-    const mainnet = await cli(['create', '--name', 'G', '--symbol', 'GSW', '--venue', 'gangswap', '--quote', 'GANG', '--calldata'])
-    assert.equal(mainnet.error, 'GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet')
+    await refused(runV3('create', io({ name: 'G', symbol: 'GSW', venue: 'gangswap', from: ME, calldata: true, quote: 'GANG' })), /^GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet/)
   })
 
   await test('GANG pool trades use the GANG router, BNB legs use PancakeSwap, and fees pay GANG', async () => {
