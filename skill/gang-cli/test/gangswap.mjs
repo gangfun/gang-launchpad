@@ -13,6 +13,7 @@
  *   node skill/gang-cli/test/gangswap.mjs
  */
 import assert from 'node:assert/strict'
+import test from 'node:test'
 import { createServer } from 'node:http'
 import { execFile, spawn } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,7 +30,7 @@ const G = await import('../src/gangswap.js')
 const { parseVenue, venueRefusal } = await import('../src/venue.js')
 const { VANITY_ABI } = await import('../src/vanity.js')
 const { AGENT_WINDOW_ABI } = await import('../src/agentwindow.js')
-const { GANG_GENS, CREATOR_FEE_ABI, GRAD_TARGET_ABI, GANGSWAP_KIND, gangGens, genOf, isCurveKind, kindOf, notThisKind } = await import('../src/gangpad.js')
+const { GANG_GENS, GANG_QUOTE, CREATOR_FEE_ABI, GRAD_TARGET_ABI, GANGSWAP_KIND, gangGens, genOf, isCurveKind, kindOf, notThisKind } = await import('../src/gangpad.js')
 const { ROUTER_ABI, POOL_HANDLER_ABI } = await import('../src/steps.js')
 const { refShown, poolTrade, POOL_NO_REF, GANGSWAP_NO_REF } = await import('../src/pool.js')
 const { PROMOTE_PAD_ABI } = await import('../src/promote.js')
@@ -55,8 +56,11 @@ const WBNB = lc(V3_NETS.testnet.wbnb)
 const PANCAKE = ['0xd99d1c33f9fc3444f8101754abc46c52416550d1', '0x10ed43c718714eb63d5aa57b78b54704e256024e']
 const ME = t(0xd3f), OTHER = t(0x0e1), VAN = t(0x7a17), HANDLER = t(0x4a4d)
 const GS = lc(t(0x9a5)), K1 = lc(t(0x111)), K2 = lc(t(0x222)), K3 = lc(t(0x333))
-const [LIVE_V1, LIVE_V2] = G.GANGSWAP_VERSIONS.testnet
-const [MAIN_V1] = G.GANGSWAP_VERSIONS.mainnet
+const [LIVE_V1, LIVE_V2] = G.GANGSWAP_VERSIONS.testnet.WBNB
+const [LIVE_GANG] = G.GANGSWAP_VERSIONS.testnet.GANG
+const GANG = GANG_QUOTE.testnet
+const QUOTE_REGISTRY = t(0x9e6)
+const [MAIN_V1] = G.GANGSWAP_VERSIONS.mainnet.WBNB
 const [MIGRATOR, FACTORY, BOOST, FEES] = [LIVE_V1.migrator, LIVE_V1.factory, LIVE_V1.boost, LIVE_V1.fees].map(lc)
 const ROUTER = lc(t(0x5a9)), PAIR = lc(t(0xda1))
 // the real init code hash and the real GangSwapRouter's runtime code (immutables zero, as the compiler's artifact has it)
@@ -74,15 +78,17 @@ const [MIGRATOR2, FACTORY2, BOOST2, FEES2] = [LIVE_V2.migrator, LIVE_V2.factory,
 const GS2 = lc(t(0x9b5)), ROUTER2 = lc(t(0x5b9)), PAIR2 = lc(t(0xda2))
 const V1 = { ...LIVE_V1, router: ROUTER }, V2 = { ...LIVE_V2, router: ROUTER2 }
 
-assert.deepEqual(Object.values(G.GANGSWAP_VERSIONS).map((sets) => sets.map((v) => v.version)), [['v1', 'v2'], ['v1', 'v2']])
-assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D'], ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb']])
+assert.deepEqual(Object.values(G.GANGSWAP_VERSIONS).map((sets) => sets.WBNB.map((v) => v.version)), [['v1', 'v2'], ['v1', 'v2']])
+assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D', LIVE_GANG.router], ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb', '0x259eeEBA195d0d28F76AE42Cc43f62C761739574']])
 const PINNED = lc(LIVE_V1.router) // what a CLI process started here has: another factory's router on the fake node
 const F3 = lc(t(0xfa3)), M3 = lc(t(0x336)), B3 = lc(t(0xb03)), E3 = lc(t(0xfe3))
 const setTestRouters = (...sets) => {
-  G.GANGSWAP_VERSIONS.testnet.splice(0, Infinity, ...sets, ...[V1, V2].filter((v) => !sets.some((s) => s.migrator === v.migrator)).map((v) => ({ ...v, router: null })))
+  G.GANGSWAP_VERSIONS.testnet.WBNB.splice(0, Infinity, ...sets, ...[V1, V2].filter((v) => !sets.some((s) => s.migrator === v.migrator)).map((v) => ({ ...v, router: null })))
 }
 setTestRouters()
-G.GANGSWAP_VERSIONS.mainnet.length = 0
+G.GANGSWAP_VERSIONS.mainnet.WBNB.length = 0
+G.GANGSWAP_VERSIONS.testnet.GANG.length = 0
+G.GANGSWAP_VERSIONS.mainnet.GANG.length = 0
 
 // ---------------------------------------------------------------- pure
 assert.equal(GANGSWAP_KIND, 4)
@@ -106,7 +112,7 @@ assert.equal(G.countInitHash(codeOf(1, `0x${'ab'.repeat(32)}`), HASH), 0)
 assert.equal(G.countInitHash(`0x6${`7f${HASH.slice(2)}`}0`, HASH), 0, 'not byte-aligned: not a PUSH32')
 assert.equal(G.countInitHash(`0x60${HASH.slice(2)}`, HASH), 0, 'the hash without PUSH32')
 
-const deployed2 = (factory = FACTORY2) => { let i = 0; return ARTIFACT2.replaceAll(ZERO_SITE, () => push(V2.sites[i++] === 'F' ? factory : WBNB)) }
+const deployed2 = (factory = FACTORY2, quote = WBNB) => { let i = 0; return ARTIFACT2.replaceAll(ZERO_SITE, () => push(V2.sites[i++] === 'F' ? factory : quote)) }
 // ---- the router's identity
 assert.equal(keccak256(ARTIFACT), G.GANGSWAP_ROUTER_CODE_HASH)
 assert.equal(ARTIFACT.split(ZERO_SITE).length - 1, G.GANGSWAP_ROUTER_SITES.length)
@@ -201,8 +207,15 @@ const SWAP = parseAbi([
   'function realQuoteReserve() view returns (uint256)', 'function feeAccrued() view returns (uint256)', 'function boosts(address) view returns (address,uint64,bool,uint128,uint128)', 'function CREATOR_BPS() view returns (uint256)',
 ])
 const MULTI = parseAbi(['struct Call { address target; bool allowFailure; bytes callData; }', 'struct Res { bool success; bytes returnData; }', 'function aggregate3(Call[] calls) payable returns (Res[])'])
+const QUOTE_VIEWS = parseAbi([
+  'function quoteRegistry() view returns (address)', 'function graduationAmount(address) view returns (uint256)',
+  'function pad() view returns (address)', 'function wbnb() view returns (address)', 'function pancakeRouter() view returns (address)',
+  'function padRegistry() view returns (address)',
+  'function previewBuy(address,address,uint256) view returns (uint256,uint256,uint256,uint256)',
+  'function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)',
+])
 const functions = new Map()
-for (const f of [...POOL_HANDLER_ABI, ...V3_EVENT_ABIS.flat(), ...SWAP, ...ERC20, ...VANITY_ABI, ...GRAD_TARGET_ABI, ...CREATOR_FEE_ABI, ...AGENT_WINDOW_ABI, ...G.GANGSWAP_PAD_ABI, ...G.GANGSWAP_FEES_ABI, ...G.GANGSWAP_ROUTER_ABI, ...ROUTER_ABI, ...PROMOTE_PAD_ABI, ...GRAD_PAD_ABI, ...BASE_PAD_ABI, ...BOND_ABI, ...CALL_BOND_ABI, ...MULTI]
+for (const f of [...POOL_HANDLER_ABI, ...V3_EVENT_ABIS.flat(), ...SWAP, ...ERC20, ...VANITY_ABI, ...GRAD_TARGET_ABI, ...CREATOR_FEE_ABI, ...AGENT_WINDOW_ABI, ...G.GANGSWAP_PAD_ABI, ...G.GANGSWAP_FEES_ABI, ...G.GANGSWAP_ROUTER_ABI, ...ROUTER_ABI, ...PROMOTE_PAD_ABI, ...GRAD_PAD_ABI, ...BASE_PAD_ABI, ...BOND_ABI, ...CALL_BOND_ABI, ...MULTI, ...QUOTE_VIEWS]
   .filter((x) => x.type === 'function')) if (!functions.has(toFunctionSelector(f))) functions.set(toFunctionSelector(f), f)
 const revert = { error: { code: 3, message: 'execution reverted', data: '0x' } }
 const err = (sig) => ({ error: { code: 3, message: 'execution reverted', data: toFunctionSelector(sig) } })
@@ -226,6 +239,37 @@ const call = ({ to, data, from, value }) => {
   if (at === PINNED || at === lc(LIVE_V2.router)) return { factory: () => ok(F3), WETH: () => ok(WBNB) }[f.name]?.() ?? revert
   if (at === F3) return { fees: () => ok(E3), migrator: () => ok(M3) }[f.name]?.() ?? revert
   if (at === M3) return { factory: () => ok(F3), boost: () => ok(B3) }[f.name]?.() ?? revert
+  if (at === lc(QUOTE_REGISTRY) && f.name === 'previewBuy') return ok([E18, args[2], args[2] / 100n, 0n])
+  if (at === LIVE_GANG.migrator) return { factory: () => ok(LIVE_GANG.factory), boost: () => ok(LIVE_GANG.boost) }[f.name]?.() ?? revert
+  if (at === LIVE_GANG.factory) return {
+    fees: () => ok(LIVE_GANG.fees), migrator: () => ok(LIVE_GANG.migrator), INIT_CODE_PAIR_HASH: () => ok(HASH2),
+    getPair: () => ok(lc(args[0]) === GS2 && lc(args[1]) === GANG ? PAIR2 : zeroAddress),
+  }[f.name]?.() ?? revert
+  if (at === LIVE_GANG.boost) return { boosts: () => ok(world.boost2), nextStep: () => ok(world.nextStep2) }[f.name]?.() ?? revert
+  if (at === LIVE_GANG.fees) return {
+    CREATOR_BPS: () => ok(7000n), creatorFeeOf: () => ok(E18), windowClosed: () => ok(true),
+    claim: () => ok(2n * E18),
+  }[f.name]?.() ?? revert
+  if (at === LIVE_GANG.router) return {
+    factory: () => ok(LIVE_GANG.factory), WETH: () => ok(GANG),
+    swapExactTokensForTokens: () => ok([args[0], quoteV2(args[0], lc(args[2][0]) === GANG)]),
+  }[f.name]?.() ?? revert
+  if (world.gang) {
+    if (at === GANG) return {
+      balanceOf: () => ok(world.gangBal ?? 1_000_000n * E18), allowance: () => ok(world.gangAllow ?? 0n),
+      symbol: () => ok('tGANG'), decimals: () => ok(18),
+    }[f.name]?.() ?? revert
+    if (at === lc(QUOTE_REGISTRY)) return f.name === 'graduationAmount' ? ok(world.fixedGang ?? 9_000_000n * E18) : revert
+    if (at === GANG_ROUTER) return {
+      pad: () => ok(PAD), wbnb: () => ok(WBNB), pancakeRouter: () => ok(PANCAKE[0]),
+      poolBuyBNB: () => BigInt(value ?? 0) === 0n ? err('ZeroAmount()') : ok(100n * E18),
+      poolSellForBNB: () => args[2] === 0n ? err('ZeroAmount()') : ok(E18 / 100n),
+    }[f.name]?.() ?? revert
+    if (at === PANCAKE[0] && f.name === 'getAmountsOut') {
+      assert.deepEqual(args[1].map(lc), lc(args[1][0]) === GANG ? [GANG, WBNB] : [WBNB, GANG])
+      return world.conversionFailure ?? ok([args[0], lc(args[1][0]) === WBNB ? 100n * E18 : E18 / 100n])
+    }
+  }
   if (at === MIGRATOR2) return { factory: () => ok(FACTORY2), boost: () => ok(BOOST2) }[f.name]?.() ?? revert
   if (at === FACTORY2) return { fees: () => ok(FEES2), migrator: () => ok(MIGRATOR2), getPair: () => ok(lc(args[0]) === GS2 ? PAIR2 : zeroAddress), INIT_CODE_PAIR_HASH: () => ok(world.hash2 ?? HASH2) }[f.name]?.() ?? revert
   if (at === BOOST2) return { boosts: () => ok(world.boost2), nextStep: () => ok(world.nextStep2) }[f.name]?.() ?? revert
@@ -239,10 +283,10 @@ const call = ({ to, data, from, value }) => {
     },
   }[f.name]?.() ?? revert
   if (at === PAIR2) return {
-    factory: () => ok(world.pairFactory2 ?? FACTORY2), token0: () => ok(world.quoteIs0 ? WBNB : GS2),
+    factory: () => ok(world.pairFactory2 ?? (world.gang ? LIVE_GANG.factory : FACTORY2)), token0: () => ok(world.quoteIs0 ? WBNB : GS2),
     getReserves: () => ok(world.quoteIs0 ? [world.rq2, world.rt2, 0] : [world.rt2, world.rq2, 0]),
     virtualReserve: () => ok(E18), realQuoteReserve: () => ok(world.real2), feeAccrued: () => ok(world.feeAccrued2),
-    getAmountOut: () => world.quoteRevert2 ?? ok(quoteV2(args[0], lc(args[1]) === WBNB)),
+    getAmountOut: () => world.quoteRevert2 ?? ok(quoteV2(args[0], lc(args[1]) === (world.gang ? GANG : WBNB))),
   }[f.name]?.() ?? revert
   if (at === ROUTER2) {
     if (f.name === 'factory') return ok(FACTORY2)
@@ -322,6 +366,12 @@ const call = ({ to, data, from, value }) => {
   const gradCreate = (d, via = []) => {
     const g = functions.get(d.slice(0, 10))
     if (g?.name === 'createWithAgentWindow' || g?.name === 'createWithSalt') return gradCreate(decodeFunctionData({ abi: [g], data: d }).args[1], [...via, g.name])
+    if (g?.name === 'createGangSwapQuotedWithGradReward') {
+      const args = decodeFunctionData({ abi: [g], data: d }).args
+      if (!args.at(-1).seed) return err('BadGradConfig()')
+      if (via.length) return null
+      return ok(t(0x5abcd))
+    }
     if (g?.name !== 'createGangSwapWithGradReward') return null
     const a = decodeFunctionData({ abi: [g], data: d }).args
     world.gradCalls = [...(world.gradCalls ?? []), { via, seed: a[6].seed }]
@@ -351,6 +401,10 @@ const call = ({ to, data, from, value }) => {
     case 'claimGradReward': return rw ? ok(E18 / 5n) : world.stripped ? stripped : err('NotGradState()')
     case 'gradRefund': return ok(rw.pot)
     case 'requestGradRefund': case 'cancelGradRefund': case 'settleGradReward': case 'sweepGradReward': return ok(undefined)
+    case 'gangSwapMigratorFor': return world.hasQuotedGetter === false ? revert : ok(world.gangMigrator ?? LIVE_GANG.migrator)
+    case 'padRegistry':
+    case 'quoteRegistry': return ok(QUOTE_REGISTRY)
+    case 'createGangSwapQuoted': world.sent.push(f.name); return ok(t(0x5abcd))
     case 'gangSwapMigrator': return world.hasGetter ? ok(lc(to) === MPAD && world.migrator === MIGRATOR ? MAIN_V1.migrator : world.migrator) : revert
     case 'gangSwapMigratorOf': return world.hasOf ? ok(world.migratorOf[lc(args[0])] ?? zeroAddress) : revert
     case 'createGangSwap': world.sent.push(f.name); if (changed(data)) return changed(data); return world.vanity ? err('VanityContextRequired()') : world.migrator === zeroAddress ? err('GangSwapNotOpen()') : ok(t(0x2abcd))
@@ -371,7 +425,7 @@ const call = ({ to, data, from, value }) => {
     case 'curves': {
       const kind = world.kinds[lc(args[0])]
       return ok(kind === 1 || kind === 4
-        ? [world.creator, WBNB, world.graduated ? 0n : E18, 50_000_000n * E18, 6n * E18, 2n * E18, world.graduated, 0, 0, 0, world.graduated ? (lc(args[0]) === GS2 ? PAIR2 : world.pair) : zeroAddress, zeroAddress]
+        ? [world.creator, world.gang && lc(args[0]) === GS2 ? GANG : WBNB, world.graduated ? 0n : E18, 50_000_000n * E18, (world.gang ? 6_000_000n : 6n) * E18, 2n * E18, world.graduated, 0, 0, 0, world.graduated ? (lc(args[0]) === GS2 ? PAIR2 : world.pair) : zeroAddress, zeroAddress]
         : [zeroAddress, zeroAddress, 0n, 0n, 0n, 0n, false, 0, 0, 0, zeroAddress, zeroAddress])
     }
     case 'graduationRemaining': return ok(world.graduated ? 0n : 5n * E18)
@@ -384,7 +438,7 @@ const call = ({ to, data, from, value }) => {
     case 'checkTaxConfigFor': case 'checkTaxConfig': return ok([true, ''])
     case 'GRAD_BNB_TIERS': return ok([6n, 9n, 12n, 15n].map((x) => x * E18))
     case 'TARGET_GRAD_BNB': case 'graduationAmountOf': return ok(9n * E18)
-    case 'graduationAmountFor': return ok(args[2])
+    case 'graduationAmountFor': return ok(lc(args[0]) === GANG ? args[2] * 1_000_000n : args[2])
     case 'PROTOCOL_FEE_BPS': return ok(100n)
     case 'PLATFORM_TAX_BPS': return ok(50n)
     case 'CREATOR_FEE_SHARE_BPS': return ok(7000n)
@@ -399,7 +453,7 @@ const answer = (b) => {
   const p = b.params ?? []
   switch (b.method) {
     case 'eth_chainId': return { result: '0x61' }
-    case 'eth_getCode': world.code.push(lc(p[0])); return world.down.has('getCode') ? rpcDown : { result: lc(p[0]) === ROUTER ? world.routerCode : lc(p[0]) === ROUTER2 ? world.router2Code ?? deployed2() : '0x' }
+    case 'eth_getCode': world.code.push(lc(p[0])); return world.down.has('getCode') ? rpcDown : { result: lc(p[0]) === ROUTER ? world.routerCode : lc(p[0]) === ROUTER2 ? world.router2Code ?? deployed2() : world.gang && lc(p[0]) === LIVE_GANG.router ? deployed2(LIVE_GANG.factory, GANG) : world.gang && lc(p[0]) === GANG_ROUTER ? '0x01' : '0x' }
     case 'eth_blockNumber': return { result: '0x100' }
     case 'eth_getBalance': return { result: `0x${world.native.toString(16)}` }
     case 'eth_estimateGas': world.calls.push([lc(p[0].to), 'estimateGas']); return { result: `0x${world.gas.toString(16)}` }
@@ -1365,7 +1419,6 @@ try {
     [['v3', 'buy', '--token', GS, '--amount', '1', '--promoter', OTHER], /takes no promoter share/],
     [['buy', '--token', GS, '--amount', '1', '--cd-uncounted'], /--cd-uncounted applies to gang buy of a graduated V3 token/],
     [['fair', 'info', '--token', GS], /GangSwap curve token, not a 打新 sale/], [['fair', 'buy', '--token', GS, '--amount', '1'], /GangSwap curve token/], [['fly', 'info', '--token', GS], /not a 铸币飞轮/],
-    [['quote', '--token', GS, '--amount', '1'], /gang buy simulates the trade/],
     [['bond', 'post', '--token', GS, '--hold', '1', '--days', '7', '--amount', '1'], /takes no GangBond/], [['bond', 'status', '--token', GS], /takes no GangBond/],
     [['call-bond', 'post', '--token', GS, '--amount', '1', '--for', '48h'], /takes no call bond/],
     [['buyback', 'status', '--token', GS], /takes no buy-back splitter/], [['split', 'status', '--token', GS], /takes no split module/], [['lp', 'status', '--token', GS], /takes no LP splitter/],
@@ -1379,6 +1432,8 @@ try {
     if (args[0] !== 'quote') assert.doesNotMatch(o.error, /RPC error|V2 \/ Soft/, args.join(' '))
     if (!['fly', 'quote', 'v3'].includes(args[0])) assert.equal(o.kind, 'gangswap', args.join(' '))
   }
+  const curveQuote = await cli(['quote', '--token', GS, '--amount', '1', '--testnet', '--from', ME])
+  assert.deepEqual([curveQuote.success, curveQuote.tradesOn, curveQuote.quote, curveQuote.tokensOut, curveQuote.tx], [true, 'curve', 'WBNB', '1', undefined])
   // poolTrade itself refuses it (a caller that forgets)
   assert.match((await poolTrade({ chainId: '97', router: ROUTER }, { side: 'buy', token: GS, me: ME, amount: '1', base: { kind: 'gangswap' } }, {})).error, /never trades through GangRouter/)
 
@@ -1882,11 +1937,11 @@ esac
     assert.deepEqual([vw.router, vw.routerFromEnv, /no GangSwapRouter of this token's/.test(vw.routerNote)], [null, undefined, true])
     delete process.env.GANG_TESTNET_SWAP_ROUTER
     // mainnet: the same rule, added to the pinned ones, never instead of them
-    G.GANGSWAP_VERSIONS.mainnet.push({ router: ROUTER, codeHash: G.GANGSWAP_ROUTER_CODE_HASH, sites: G.GANGSWAP_ROUTER_SITES })
+    G.GANGSWAP_VERSIONS.mainnet.WBNB.push({ router: ROUTER, codeHash: G.GANGSWAP_ROUTER_CODE_HASH, sites: G.GANGSWAP_ROUTER_SITES })
     process.env.GANG_SWAP_ROUTER = `${ROUTER2},${ROUTER}`
     assert.deepEqual(G.gangSwapRouterAddresses(false), [ROUTER, ROUTER2])
     delete process.env.GANG_SWAP_ROUTER
-    G.GANGSWAP_VERSIONS.mainnet.length = 0
+    G.GANGSWAP_VERSIONS.mainnet.WBNB.length = 0
     set(V1, V2)
     process.env.GANG_TESTNET_SWAP_ROUTER = ROUTER2
     grad({ router2Code: codeOf(1, HASH2) })
@@ -2209,10 +2264,154 @@ esac
   assert.match(tool('gang_buy'), /GangSwap/)
   assert.match(tool('gang_sell'), /GangSwap/)
   assert.match(tool('gang_cli'), /--venue gangswap.*permanent/)
-  assert.match(tool('gang_cli'), /v2 charges 1% in WBNB on buys and sells.*first collection/)
+  assert.match(tool('gang_cli'), /v2 charges 1% in the quote .* on buys and sells.*first collection/)
   assert.ok(RULES.some((x) => /--venue gangswap/.test(x) && /permanent/.test(x) && /not PancakeSwap/.test(x)))
   const cap = capabilities().commands.find((x) => x.command === 'create --venue gangswap')
   assert.deepEqual([cap.access, cap.risk, cap.needsUserConfirmation], ['preview', 'high', true])
+  await test('GangSwap create keeps the WBNB selector and encodes the GANG selector and reward approval', async () => {
+    G.GANGSWAP_VERSIONS.testnet.GANG.push(LIVE_GANG)
+    world = { ...fresh(), gang: true, vanity: false }
+    const implicit = await create()
+    const explicit = await create({ quote: 'WBNB' })
+    assert.equal(explicit.tx.data, implicit.tx.data)
+    assert.equal(decodeFunctionData({ abi: G.GANGSWAP_PAD_ABI, data: explicit.tx.data }).functionName, 'createGangSwap')
+
+    let result = await create({ quote: 'GANG', grad: '6' })
+    assert.equal(result.success, true, JSON.stringify(result))
+    let call = decodeFunctionData({ abi: G.GANGSWAP_PAD_ABI, data: result.tx.data })
+    assert.equal(call.functionName, 'createGangSwapQuoted')
+    assert.deepEqual(call.args.slice(4).map(String).map(lc), [GANG, zeroAddress, String(6n * E18), LIVE_GANG.migrator])
+    assert.deepEqual([result.quote, result.graduationAt, result.graduationTargetBnb], ['tGANG', '6000000', 6])
+    assert.equal(result.venue.trading, implicit.venue.trading)
+
+    result = await create({ quote: 'GANG', 'grad-reward': '100000' })
+    assert.deepEqual([result.step, lc(result.tx.to)], ['approve-quote', GANG])
+    assert.deepEqual(decodeFunctionData({ abi: ERC20, data: result.tx.data }).args.map(String).map(lc), [PAD, String(100_000n * E18)])
+    world.gangAllow = maxUint256
+    result = await create({ quote: 'GANG', 'grad-reward': '100000' })
+    call = decodeFunctionData({ abi: G.GANGSWAP_PAD_ABI, data: result.tx.data })
+    assert.equal(call.functionName, 'createGangSwapQuotedWithGradReward')
+    assert.equal(call.args.at(-1).seed, 100_000n * E18)
+  })
+
+  await test('GangSwap quoted create refuses closed, unsupported, changed and unfixed quotes', async () => {
+    for (const [change, message] of [
+      [{ gangMigrator: zeroAddress }, /not open on testnet/],
+      [{ hasQuotedGetter: false }, /not open on testnet/],
+      [{ gangMigrator: MIGRATOR }, /version changed/],
+      [{ fixedGang: 0n }, /no fixed graduation amount/],
+    ]) {
+      world = { ...fresh(), gang: true, ...change }
+      await refused(create({ quote: 'GANG' }), message)
+      assert.equal(world.uploads, undefined)
+    }
+    await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
+    world = { ...fresh(), gang: true } // mainnet: this file empties the mainnet GANG table, so the CLI refuses before any read
+    await refused(runV3('create', io({ name: 'G', symbol: 'GSW', venue: 'gangswap', from: ME, calldata: true, quote: 'GANG' })), /^GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet/)
+  })
+
+  await test('GANG pool trades use the GANG router, BNB legs use PancakeSwap, and fees pay GANG', async () => {
+    grad({ gang: true, migratorOf: { [GS2]: LIVE_GANG.migrator }, gangAllow: maxUint256, tokenAllow: maxUint256 })
+    const buy = await run('buy', { token: GS2, amount: '1' })
+    assert.equal(buy.router, LIVE_GANG.router)
+    assert.equal(buy.quote, 'tGANG')
+    const decoded = decodeFunctionData({ abi: G.GANGSWAP_ROUTER_ABI, data: buy.tx.data })
+    assert.equal(decoded.functionName, 'swapExactTokensForTokens')
+    assert.deepEqual(decoded.args[2].map(lc), [GANG, GS2])
+    const q = await run('quote', { token: GS2, amount: '1' })
+    assert.equal(q.tokensOut, buy.expectTokens)
+    assert.equal(q.router, LIVE_GANG.router)
+    const status = await run('status', { token: GS2 })
+    assert.deepEqual([q.quote, status.quote, status.gangSwap.quote, status.gangSwap.warning], ['tGANG', 'tGANG', 'tGANG', G.PANCAKE_WARNING])
+    const bnb = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true })
+    assert.equal(bnb.function, 'poolBuyBNB', JSON.stringify(bnb))
+    assert.equal(lc(bnb.tx.to), GANG_ROUTER)
+    assert.match(bnb.next, /--use-quote.*--calldata/)
+    assert.equal(bnb.converts, `BNB→GANG only; does not buy ${GS2}`)
+    world.native = 0n
+    const unfunded = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true })
+    assert.equal(unfunded.hint, 'drop --pay-bnb to pay with tGANG')
+    world.native = 10n * E18
+    const sell = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
+    assert.equal(sell.function, 'swapExactTokensForTokens')
+    assert.equal(sell.receive, 'GANG')
+    assert.match(sell.bnbConversion.next, /--convert-quote/)
+    assert.match(sell.warning, /pays GANG.*--convert-quote/)
+    for (const failure of [revert, rpcDown]) {
+      world.conversionFailure = failure
+      const withoutBnbQuote = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
+      assert.equal(withoutBnbQuote.success, true, JSON.stringify(withoutBnbQuote))
+      assert.equal(lc(withoutBnbQuote.tx.to), LIVE_GANG.router)
+      assert.match(withoutBnbQuote.warning, /pays GANG.*--convert-quote/)
+      assert.match(withoutBnbQuote.bnbConversion.error, /no usable pool|RPC error/)
+    }
+    world.conversionFailure = null
+    const converted = await run('sell', { token: GS2, amount: '1', 'to-bnb': true, 'convert-quote': true })
+    assert.equal(converted.function, 'poolSellForBNB', JSON.stringify(converted))
+    assert.equal(lc(converted.tx.to), GANG_ROUTER)
+    const r = await fee(['--token', GS2, '--from', ME, '--claim', '--part', 'pool', '--calldata'])
+    assert.deepEqual([r.success, r.step, r.quote, r.amount, lc(r.tx?.to)], [true, 'claim-gangswap-fee', 'tGANG', '2', LIVE_GANG.fees], JSON.stringify(r))
+    assert.deepEqual(decodeFunctionData({ abi: G.GANGSWAP_FEES_ABI, data: r.tx.data }).args.map(lc), [GS2, lc(ME)])
+  })
+  await test('BNB conversion preserves wallet execute next on both venues and MCP shows the sell warning', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gang-gangswap-conversion-'))
+    let child
+    try {
+      writeFileSync(join(dir, 'baw'), `#!/bin/sh
+case "$1 $2" in
+  "wallet address") echo '{"success":true,"data":{"addresses":[{"binanceChainId":"97","address":"${ME}"}]}}';;
+  "contract-call preview") echo '{"success":true,"data":{"requestId":"req-conversion"}}';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 })
+      const walletEnv = { PATH: `${dir}:/usr/bin:/bin`, GANG_NOTES_DIR: join(dir, 'notes') }
+      for (const graduated of [false, true]) {
+        world = { ...fresh(), gang: true, graduated, migratorOf: { [GS2]: LIVE_GANG.migrator }, tokenAllow: maxUint256 }
+        const flags = ['buy', '--token', GS2, '--amount', '0.01', '--pay-bnb', '--testnet']
+        const wallet = await cli(flags, walletEnv)
+        assert.deepEqual([wallet.success, wallet.next, wallet.converts], [true, 'gang execute --request-id req-conversion', `BNB→GANG only; does not buy ${GS2}`], JSON.stringify(wallet))
+        assert.match(wallet.afterThisLands, /--use-quote/)
+        assert.doesNotMatch(wallet.afterThisLands, /--calldata/)
+        const raw = await cli([...flags, '--calldata', '--from', ME], walletEnv)
+        assert.equal(raw.success, true, JSON.stringify(raw))
+        assert.match(raw.next, /--use-quote.*--calldata/)
+        assert.equal(raw.afterThisLands, undefined)
+      }
+      world.graduated = false
+      const agentNote = { attached: false, hint: 'No note attached. Add it on the token buy.' }
+      const curveBuy = await run('buy', { token: GS2, amount: '0.01', 'pay-bnb': true, note: 'one line' }, { conversion: { agentNote } })
+      assert.deepEqual(curveBuy.agentNote, agentNote)
+      world.conversionFailure = revert
+      const curveSell = await run('sell', { token: GS2, amount: '1000', 'to-bnb': true })
+      assert.deepEqual([curveSell.success, curveSell.quote, curveSell.receive], [true, 'tGANG', 'GANG'])
+      assert.match(curveSell.warning, /pays GANG.*--convert-quote/)
+      assert.match(curveSell.bnbConversion.error, /no usable pool/)
+      world.graduated = true
+      child = spawn(process.execPath, [CLI, 'mcp'], { env: env(walletEnv), stdio: ['pipe', 'pipe', 'ignore'] })
+      const reply = new Promise((resolve, reject) => {
+        let buf = ''
+        child.once('error', reject)
+        child.stdout.on('data', (chunk) => {
+          buf += chunk
+          for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+            const m = JSON.parse(buf.slice(0, i))
+            if (m.id === 2) resolve(m.result)
+          }
+        })
+      })
+      const send = (m) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`)
+      send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
+      send({ id: 2, method: 'tools/call', params: { name: 'gang_sell', arguments: { token: GS2, amount: '1000', toBnb: true, testnet: true } } })
+      const { structuredContent: sell } = await reply
+      assert.deepEqual([sell.success, sell.quote, sell.receive, sell.next], [true, 'tGANG', 'GANG', 'gang execute --request-id req-conversion'], JSON.stringify(sell))
+      assert.match(sell.warning, /pays GANG.*--convert-quote/)
+      assert.match(sell.bnbConversion.error, /no usable pool/)
+    } finally {
+      if (child) { child.stdin.end(); child.kill() }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 } finally {
   server.close()
 }
