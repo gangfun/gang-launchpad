@@ -77,6 +77,12 @@ async function amountOut(ctx, dex, amountIn, path) {
   }
 }
 
+// The same WBNB ↔ ERC-20 leg used by poolBuyBNB / poolSellForBNB.
+export async function pancakeQuote(ctx, amount, path) {
+  const dex = await gangRouter(ctx, null, ctx.pad)
+  return amountOut(ctx, dex, amount, path)
+}
+
 const ROUTER_VIEW_ABI = parseAbi([
   'function pad() view returns (address)', 'function wbnb() view returns (address)', 'function pancakeRouter() view returns (address)',
 ])
