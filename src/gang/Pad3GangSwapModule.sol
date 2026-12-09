@@ -146,8 +146,7 @@ contract Pad3GangSwapModule is
     /// @inheritdoc IGangSwapPad
     function setGangSwapAnyQuote(bool allowAny, uint128 minDepthBnb) external onlyOwner {
         if (minDepthBnb != 0 && minDepthBnb < PadCommon.MIN_REF_DEPTH_BNB) revert BadGangSwapConfig();
-        uint128 effective =
-            minDepthBnb == 0 ? uint128(Pad3GangSwapStore.DEFAULT_ANY_QUOTE_MIN_DEPTH_BNB) : minDepthBnb;
+        uint128 effective = minDepthBnb == 0 ? uint128(Pad3GangSwapStore.DEFAULT_ANY_QUOTE_MIN_DEPTH_BNB) : minDepthBnb;
         Pad3GangSwapStore.Layout storage g = Pad3GangSwapStore.layout();
         g.allowAnyQuote = allowAny;
         g.anyQuoteMinDepthBnb = effective;

@@ -99,7 +99,9 @@ contract Pad3GangSwapMultiQuoteTest is GangFixture {
         address fAddr = vm.computeCreateAddress(address(this), n + 2);
         address facAddr = vm.computeCreateAddress(address(this), n + 3);
 
-        s.mig = deployCode("gangswap/out/GangSwapV3Migrator.sol/GangSwapV3Migrator.json", abi.encode(owner_, facAddr, bAddr));
+        s.mig = deployCode(
+            "gangswap/out/GangSwapV3Migrator.sol/GangSwapV3Migrator.json", abi.encode(owner_, facAddr, bAddr)
+        );
         s.boost = deployCode("gangswap/out/GangSwapV3Boost.sol/GangSwapV3Boost.json", abi.encode(mAddr, facAddr));
         s.fees = deployCode(
             "gangswap/out/GangSwapV3Fees.sol/GangSwapV3Fees.json", abi.encode(facAddr, mAddr, bucket_, bAddr)
@@ -377,9 +379,8 @@ contract Pad3GangSwapMultiQuoteTest is GangFixture {
         IGangGradRewardBase.GradConfig memory cfg =
             IGangGradRewardBase.GradConfig(100 ether, 10 ether, 4, 3_000, 0, 30 days, 0, 0);
         vm.prank(creator);
-        address tok = gs.createGangSwapQuotedWithGradReward(
-            "RewardX", "RWX", "", "", address(quoteX), refX, G, v3Set.mig, cfg
-        );
+        address tok =
+            gs.createGangSwapQuotedWithGradReward("RewardX", "RWX", "", "", address(quoteX), refX, G, v3Set.mig, cfg);
         assertEq(gr.gradReward(tok).pot, 100 ether);
         vm.prank(buyer, buyer);
         p.buy(tok, 7_000 ether, 0);

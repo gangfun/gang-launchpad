@@ -121,7 +121,9 @@ contract OpenGangSwapV3 is Script, StdCheats {
         if (IGangSwapPad(pad).gangSwapDefaultMigrator() != v.migrator) revert Check("default migrator not set");
         _rehearse(pad, v, owner);
         if (!vm.revertToState(snap)) revert Check("rollback");
-        console.log("checked: wiring, owners, router hash; rehearsed: QuoteRegistry(0)+refPool create, graduate, boost, swap, 70/30 fees");
+        console.log(
+            "checked: wiring, owners, router hash; rehearsed: QuoteRegistry(0)+refPool create, graduate, boost, swap, 70/30 fees"
+        );
 
         if (!mainnet && pk != 0 && vm.addr(pk) == owner) {
             vm.startBroadcast(pk);
@@ -303,15 +305,15 @@ contract OpenGangSwapV3 is Script, StdCheats {
         address vanity = Pad3Module(payable(pad)).vanityDeployer();
         address token;
         if (vanity != address(0)) {
-            bytes32 hash = Pad3VanityDeployer(vanity).tokenInitCodeHash("RehearsalV3", "RV3", "", address(0), 0, 0, false);
+            bytes32 hash =
+                Pad3VanityDeployer(vanity).tokenInitCodeHash("RehearsalV3", "RV3", "", address(0), 0, 0, false);
             (bytes32 salt,) = Pad3VanitySalt.find(vanity, creator, hash);
             vm.prank(creator, creator);
             token = Pad3Module(payable(pad)).createWithSalt(salt, createData);
         } else {
             vm.prank(creator, creator);
-            token = IGangSwapPad(pad).createGangSwapQuoted(
-                "RehearsalV3", "RV3", "", "", address(rq), refPool, G, v.migrator
-            );
+            token = IGangSwapPad(pad)
+                .createGangSwapQuoted("RehearsalV3", "RV3", "", "", address(rq), refPool, G, v.migrator);
         }
         vm.prank(buyer, buyer);
         p.buy(token, 10_000 ether, 0);
@@ -351,7 +353,10 @@ contract OpenGangSwapV3 is Script, StdCheats {
         uint256 bucketBefore = SharedPlatformFeeBucket(v.bucket).accruedQuote(address(rq));
         vm.prank(creator);
         uint256 claimed = fees.claim(token, creator);
-        if (claimed != 0.7 ether || SharedPlatformFeeBucket(v.bucket).accruedQuote(address(rq)) - bucketBefore != 0.3 ether) {
+        if (
+            claimed != 0.7 ether
+                || SharedPlatformFeeBucket(v.bucket).accruedQuote(address(rq)) - bucketBefore != 0.3 ether
+        ) {
             revert Check("rehearsal: 70/30 fee split");
         }
     }
@@ -397,14 +402,8 @@ contract OpenGangSwapV3 is Script, StdCheats {
         string memory txs = "[";
         for (uint256 i; i < to.length; i++) {
             if (i > 0) txs = string.concat(txs, ",");
-            txs = string.concat(
-                txs,
-                '{"to":"',
-                vm.toString(to[i]),
-                '","value":"0","data":"',
-                vm.toString(data[i]),
-                '"}'
-            );
+            txs =
+                string.concat(txs, '{"to":"', vm.toString(to[i]), '","value":"0","data":"', vm.toString(data[i]), '"}');
         }
         txs = string.concat(txs, "]");
         return string.concat(

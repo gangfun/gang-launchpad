@@ -109,7 +109,8 @@ contract GangSwapV3Test is Test {
         boost = new GangSwapV3Boost(mAddr, facAddr);
         fees = new GangSwapV3Fees(facAddr, mAddr, address(bucket), bAddr);
         factory = IGangSwapV2Factory(deployCode("GangSwapV2Pair.sol:GangSwapV2Factory", abi.encode(mAddr, fAddr)));
-        router = IRouterV3(deployCode("GangSwapV2Router.sol:GangSwapV2Router", abi.encode(address(factory), address(wbnb))));
+        router =
+            IRouterV3(deployCode("GangSwapV2Router.sol:GangSwapV2Router", abi.encode(address(factory), address(wbnb))));
 
         assertEq(address(migrator), mAddr);
         assertEq(address(boost), bAddr);

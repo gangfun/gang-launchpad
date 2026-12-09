@@ -28,7 +28,9 @@ contract OpenGangSwapV3Test is GangFixture {
         address fAddr = vm.computeCreateAddress(address(this), n + 2);
         address facAddr = vm.computeCreateAddress(address(this), n + 3);
 
-        s.mig = deployCode("gangswap/out/GangSwapV3Migrator.sol/GangSwapV3Migrator.json", abi.encode(owner_, facAddr, bAddr));
+        s.mig = deployCode(
+            "gangswap/out/GangSwapV3Migrator.sol/GangSwapV3Migrator.json", abi.encode(owner_, facAddr, bAddr)
+        );
         s.boost = deployCode("gangswap/out/GangSwapV3Boost.sol/GangSwapV3Boost.json", abi.encode(mAddr, facAddr));
         s.fees = deployCode(
             "gangswap/out/GangSwapV3Fees.sol/GangSwapV3Fees.json", abi.encode(facAddr, mAddr, bucket_, bAddr)

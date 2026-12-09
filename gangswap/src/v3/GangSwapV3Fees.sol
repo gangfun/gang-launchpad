@@ -5,7 +5,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {
-    IGangSwapV2Factory, IGangSwapV2Pair, IGangSwapV2PadView, IGangSwapV2FeeBucket
+    IGangSwapV2Factory,
+    IGangSwapV2Pair,
+    IGangSwapV2PadView,
+    IGangSwapV2FeeBucket
 } from "../v2/interfaces/IGangSwapV2.sol";
 import {IGangSwapV3Boost, IGangSwapV3MigratorView} from "./interfaces/IGangSwapV3.sol";
 
@@ -36,7 +39,9 @@ contract GangSwapV3Fees is ReentrancyGuard {
     error OnlyBoost();
     error ZeroAmount();
 
-    event FeesCollected(address indexed pair, address indexed token, address indexed quote, uint256 amount, uint256 toCreator);
+    event FeesCollected(
+        address indexed pair, address indexed token, address indexed quote, uint256 amount, uint256 toCreator
+    );
     event WindowClosed(address indexed token);
     event PlatformFlushed(address indexed quote, uint256 amount);
     event PlatformDeferred(address indexed quote, uint256 pending);
