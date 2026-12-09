@@ -818,8 +818,24 @@ contract UpgradeGangLaunchpad3 is DeployGangLaunchpad3 {
     function _gangSwapState(GangLaunchpad3 p) internal view returns (bytes memory st) {
         (bool served, address migrator) = _gangSwapOpen(p);
         if (!served) return abi.encode(migrator, bytes32(0));
+        // Multi-quote GangSwap v3 settings: only fold in when both before & after serve them (a first upgrade adding
+        // them has no pre-upgrade value; any subsequent upgrade compares them directly for storage-slot drift).
+        bytes32 multiHash;
+        {
+            (bool okDef, bytes memory defRet) =
+                address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapDefaultMigrator, ()));
+            (bool okAny, bytes memory anyRet) =
+                address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapAnyQuoteConfig, ()));
+            if (okDef && defRet.length == 32 && okAny && anyRet.length == 64) {
+                address defMig = abi.decode(defRet, (address));
+                (bool allowAny, uint128 minDepth) = abi.decode(anyRet, (bool, uint128));
+                if (defMig != address(0) || allowAny || minDepth != Pad3GangSwapStore.DEFAULT_ANY_QUOTE_MIN_DEPTH_BNB) {
+                    multiHash = keccak256(abi.encode(defMig, allowAny, minDepth));
+                }
+            }
+        }
         uint256 n = p.tokenCount();
-        bytes32 h;
+        bytes32 h = multiHash;
         for (uint256 i; i < n; i++) {
             // each token's data is dropped once hashed (`h` is on the stack): memory stays flat over the walk
             uint256 free;
@@ -854,6 +870,14 @@ contract UpgradeGangLaunchpad3 is DeployGangLaunchpad3 {
         (ok, ret) = address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapMigratorFor, (p.wbnb())));
         if (!ok || ret.length != 32 || abi.decode(ret, (address)) != migrator) {
             revert WiringCheck("upgrade: GangSwap quote not served");
+        }
+        (ok, ret) = address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapDefaultMigrator, ()));
+        if (!ok || ret.length != 32) revert WiringCheck("upgrade: GangSwap default migrator not served");
+        (ok, ret) = address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapAnyQuoteConfig, ()));
+        if (!ok || ret.length != 64) revert WiringCheck("upgrade: GangSwap any-quote config not served");
+        (ok, ret) = address(p).staticcall(abi.encodeCall(IGangSwapPad.gangSwapQuoteBlocked, (p.wbnb())));
+        if (!ok || ret.length != 32 || abi.decode(ret, (bool))) {
+            revert WiringCheck("upgrade: GangSwap quoteBlocked not served");
         }
         uint256 n = p.tokenCount();
         for (uint256 i; i < n; i++) {

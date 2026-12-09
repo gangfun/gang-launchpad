@@ -160,7 +160,10 @@ contract Pad3Module is
             || s == IGangSwapPad.gangSwapMigratorOf.selector || s == IGangSwapPad.createGangSwap.selector
             || s == IGangSwapPad.createGangSwapWithGradReward.selector
             || s == IGangSwapPad.setGangSwapMigratorFor.selector || s == IGangSwapPad.gangSwapMigratorFor.selector
-            || s == IGangSwapPad.createGangSwapQuoted.selector
+            || s == IGangSwapPad.setGangSwapDefaultMigrator.selector
+            || s == IGangSwapPad.gangSwapDefaultMigrator.selector || s == IGangSwapPad.setGangSwapAnyQuote.selector
+            || s == IGangSwapPad.gangSwapAnyQuoteConfig.selector || s == IGangSwapPad.setGangSwapQuoteBlocked.selector
+            || s == IGangSwapPad.gangSwapQuoteBlocked.selector || s == IGangSwapPad.createGangSwapQuoted.selector
             || s == IGangSwapPad.createGangSwapQuotedWithGradReward.selector;
     }
 
