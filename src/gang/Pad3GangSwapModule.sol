@@ -86,6 +86,7 @@ contract Pad3GangSwapModule is
 
     /// @inheritdoc IGangSwapPad
     function setGangSwapMigratorFor(address quote, address migrator_) external onlyOwner {
+        if (quote == address(0)) revert QuoteNotAllowed();
         if (quote != wbnb && migrator_ != address(0)) {
             QuoteRegistry registry = QuoteRegistry(quoteRegistry);
             if (!registry.isQuoted(quote)) revert QuoteNotAllowed();
@@ -110,6 +111,11 @@ contract Pad3GangSwapModule is
             emit GangSwapMigratorSet(migrator_);
         } else {
             g.quoteMigrator[quote] = migrator_;
+            bool blocked = migrator_ == address(0);
+            if (g.quoteBlocked[quote] != blocked) {
+                g.quoteBlocked[quote] = blocked;
+                emit GangSwapQuoteBlockedSet(quote, blocked);
+            }
         }
     }
 
@@ -121,12 +127,58 @@ contract Pad3GangSwapModule is
     }
 
     /// @inheritdoc IGangSwapPad
+    function setGangSwapDefaultMigrator(address migrator_) external onlyOwner {
+        if (
+            migrator_ != address(0)
+                && (_gangSwapCheck(migrator_, abi.encodeCall(IGangSwapMigratorCheck.launchpads, (address(this)))) != 1
+                    || _gangSwapCheck(migrator_, abi.encodeCall(IGangSwapMigratorCheck.quote, ())) != 0
+                    || _gangSwapCheck(migrator_, abi.encodeCall(IGangSwapMigratorCheck.wired, ())) != 1)
+        ) revert WrongGangSwapMigrator();
+        Pad3GangSwapStore.layout().defaultMigrator = migrator_;
+        emit GangSwapDefaultMigratorSet(migrator_);
+    }
+
+    /// @inheritdoc IGangSwapPad
+    function gangSwapDefaultMigrator() external view returns (address) {
+        return Pad3GangSwapStore.layout().defaultMigrator;
+    }
+
+    /// @inheritdoc IGangSwapPad
+    function setGangSwapAnyQuote(bool allowAny, uint128 minDepthBnb) external onlyOwner {
+        if (minDepthBnb != 0 && minDepthBnb < PadCommon.MIN_REF_DEPTH_BNB) revert BadGangSwapConfig();
+        uint128 effective =
+            minDepthBnb == 0 ? uint128(Pad3GangSwapStore.DEFAULT_ANY_QUOTE_MIN_DEPTH_BNB) : minDepthBnb;
+        Pad3GangSwapStore.Layout storage g = Pad3GangSwapStore.layout();
+        g.allowAnyQuote = allowAny;
+        g.anyQuoteMinDepthBnb = effective;
+        emit GangSwapAnyQuoteSet(allowAny, effective);
+    }
+
+    /// @inheritdoc IGangSwapPad
+    function gangSwapAnyQuoteConfig() external view returns (bool allowAny, uint128 minDepthBnb) {
+        Pad3GangSwapStore.Layout storage g = Pad3GangSwapStore.layout();
+        return (g.allowAnyQuote, uint128(Pad3GangSwapStore.effectiveMinDepthBnb()));
+    }
+
+    /// @inheritdoc IGangSwapPad
+    function setGangSwapQuoteBlocked(address quote, bool blocked) external onlyOwner {
+        if (quote == address(0) || quote == wbnb) revert QuoteNotAllowed();
+        Pad3GangSwapStore.layout().quoteBlocked[quote] = blocked;
+        emit GangSwapQuoteBlockedSet(quote, blocked);
+    }
+
+    /// @inheritdoc IGangSwapPad
+    function gangSwapQuoteBlocked(address quote) external view returns (bool) {
+        return Pad3GangSwapStore.layout().quoteBlocked[quote];
+    }
+
+    /// @inheritdoc IGangSwapPad
     function gangSwapMigrator() external view returns (address) {
         return Pad3GangSwapStore.layout().migrator;
     }
 
     function gangSwapMigratorFor(address quote) external view returns (address) {
-        return Pad3GangSwapStore.migratorFor(quote, wbnb);
+        return Pad3GangSwapStore.migratorFor(quote, wbnb, quoteRegistry);
     }
 
     /// @inheritdoc IGangSwapPad
@@ -210,15 +262,33 @@ contract Pad3GangSwapModule is
         uint256 gradBnb,
         address migrator_
     ) private returns (address token) {
-        address current = Pad3GangSwapStore.migratorFor(quote, wbnb);
+        address current = Pad3GangSwapStore.migratorFor(quote, wbnb, quoteRegistry);
         if (current == address(0)) revert GangSwapNotOpen();
         if (migrator_ != current) revert GangSwapVersionChanged(current);
         Deps memory d = Pad3VanityStore.creationDeps(_deps());
         if (quote == wbnb && refPool == address(0)) {
             token = CurveLogic3.createGangSwap(_config, curves, d, name, symbol, logoURI, metaURI, gradBnb, migrator_);
         } else {
+            bool dedicated = quote != wbnb && Pad3GangSwapStore.layout().quoteMigrator[quote] != address(0);
+            uint256 minDepthBnb = dedicated || !Pad3GangSwapStore.layout().allowAnyQuote
+                || QuoteRegistry(quoteRegistry).isQuoted(quote)
+                ? PadCommon.MIN_REF_DEPTH_BNB
+                : Pad3GangSwapStore.effectiveMinDepthBnb();
             token = CurveLogic3.createGangSwapQuoted(
-                _config, curves, bridgePoolOf, d, name, symbol, logoURI, metaURI, quote, refPool, gradBnb, migrator_
+                _config,
+                curves,
+                bridgePoolOf,
+                d,
+                name,
+                symbol,
+                logoURI,
+                metaURI,
+                quote,
+                refPool,
+                gradBnb,
+                migrator_,
+                dedicated,
+                minDepthBnb
             );
         }
         _recordCurve(token, logoURI, gradBnb, Pad3GangSwapStore.KIND);

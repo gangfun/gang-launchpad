@@ -151,15 +151,18 @@ library CurveLogic3 {
         address quote,
         address refPool,
         uint256 gradBnb,
-        address gsMigrator
+        address gsMigrator,
+        bool requireFixedGrad,
+        uint256 minRefDepthBnb
     ) external returns (address token) {
         _checkGangSwapCreate(c, gradBnb);
         if (quote == d.wbnb && refPool != address(0)) revert IGangSwapPad.GangSwapUnexpectedRefPool();
         PadCommon.requireQuote(d, quote);
-        if (quote != d.wbnb && QuoteRegistry(d.quoteRegistry).graduationAmount(quote) == 0) {
+        if (requireFixedGrad && quote != d.wbnb && QuoteRegistry(d.quoteRegistry).graduationAmount(quote) == 0) {
             revert IGangSwapPad.GangSwapQuoteNeedsFixedGrad();
         }
-        (uint256 lockedGrad, address refUsed) = PadCommon.toQuote(c, bridgePoolOf, d, quote, refPool, gradBnb);
+        (uint256 lockedGrad, address refUsed) =
+            PadCommon.toQuoteWithMinDepth(c, bridgePoolOf, d, quote, refPool, gradBnb, minRefDepthBnb);
         if (lockedGrad < MIN_GRAD_AMT) revert IGangLaunchpad.GradAmtTooSmall();
         if (lockedGrad > PadCommon.MAX_QUOTE_AMOUNT) revert IGangLaunchpad.QuoteAmountTooLarge();
         token = _writeGangSwapCurve(

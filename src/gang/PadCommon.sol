@@ -76,6 +76,18 @@ library PadCommon {
         address refPool,
         uint256 bnbAmount
     ) internal view returns (uint256 amount, address refUsed) {
+        return toQuoteWithMinDepth(c, bridgePoolOf, d, quote, refPool, bnbAmount, MIN_REF_DEPTH_BNB);
+    }
+
+    function toQuoteWithMinDepth(
+        IGangLaunchpad.Config storage c,
+        mapping(address => address) storage bridgePoolOf,
+        IGangLaunchpad.Deps memory d,
+        address quote,
+        address refPool,
+        uint256 bnbAmount,
+        uint256 minDepthBnb
+    ) internal view returns (uint256 amount, address refUsed) {
         if (quote == d.wbnb) return (bnbAmount, address(0));
 
         PoolCheck.Cfg memory cfg = poolCfg(c, d.wbnb);
@@ -100,7 +112,7 @@ library PadCommon {
             targetCounter = PoolCheck.convert(cfg, bInfo, bridge, counter, bnbAmount);
         }
 
-        uint256 minDepth = Math.mulDiv(targetCounter, MIN_REF_DEPTH_BNB, bnbAmount);
+        uint256 minDepth = Math.mulDiv(targetCounter, minDepthBnb, bnbAmount);
         if (PoolCheck.depthOf(info, refPool, counter) < minDepth) revert PoolCheck.ThinReferencePool();
 
         amount = PoolCheck.convert(cfg, info, refPool, quote, targetCounter);
