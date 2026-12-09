@@ -279,10 +279,13 @@ contract OpenGangSwapV3 is Script, StdCheats {
         RehearsalQuote rq = new RehearsalQuote();
         address refPool = IOpenPairFactory(p.pairFactory()).createPair(address(rq), wbnb);
         rq.mint(refPool, 10_000 ether);
-        vm.deal(address(this), 10 ether);
+        address lpSeeder = makeAddr("gs-v3-rehearsal-lp");
+        vm.deal(lpSeeder, 10 ether);
+        vm.startPrank(lpSeeder);
         IOpenWbnb(wbnb).deposit{value: 10 ether}();
         if (!IERC20(wbnb).transfer(refPool, 10 ether)) revert Check("rehearsal: wbnb transfer");
-        IOpenV2PairMint(refPool).mint(address(this));
+        IOpenV2PairMint(refPool).mint(lpSeeder);
+        vm.stopPrank();
 
         vm.startPrank(owner);
         p.setAgentGate(false, address(p.agentIdRegistry()));
