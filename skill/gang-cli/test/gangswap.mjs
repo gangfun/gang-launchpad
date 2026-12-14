@@ -58,6 +58,8 @@ const ME = t(0xd3f), OTHER = t(0x0e1), VAN = t(0x7a17), HANDLER = t(0x4a4d)
 const GS = lc(t(0x9a5)), K1 = lc(t(0x111)), K2 = lc(t(0x222)), K3 = lc(t(0x333))
 const [LIVE_V1, LIVE_V2] = G.GANGSWAP_VERSIONS.testnet.WBNB
 const [LIVE_GANG] = G.GANGSWAP_VERSIONS.testnet.GANG
+const [LIVE_MULTI] = G.GANGSWAP_VERSIONS.testnet.MULTI
+const [MAIN_MULTI] = G.GANGSWAP_VERSIONS.mainnet.MULTI
 const GANG = GANG_QUOTE.testnet
 const QUOTE_REGISTRY = t(0x9e6)
 const [MAIN_V1] = G.GANGSWAP_VERSIONS.mainnet.WBNB
@@ -79,7 +81,11 @@ const GS2 = lc(t(0x9b5)), ROUTER2 = lc(t(0x5b9)), PAIR2 = lc(t(0xda2))
 const V1 = { ...LIVE_V1, router: ROUTER }, V2 = { ...LIVE_V2, router: ROUTER2 }
 
 assert.deepEqual(Object.values(G.GANGSWAP_VERSIONS).map((sets) => sets.WBNB.map((v) => v.version)), [['v1', 'v2'], ['v1', 'v2']])
-assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D', LIVE_GANG.router], ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb', '0x259eeEBA195d0d28F76AE42Cc43f62C761739574']])
+assert.deepEqual(Object.values(G.GANGSWAP_VERSIONS).map((sets) => sets.MULTI.map((v) => v.version)), [['v3'], ['v3']])
+assert.deepEqual([G.gangSwapRouterAddresses(true), G.gangSwapRouterAddresses(false)], [
+  ['0x1EAdAEe9b7C04Db9b828CcC342c3Ef2355722d94', '0xbf433dDf64f64f4Fcd57C987AD002c5530E91d9D', LIVE_GANG.router, LIVE_MULTI.router],
+  ['0xd685e3432472d0da34903888f96b0D0221bC779c', '0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb', '0x259eeEBA195d0d28F76AE42Cc43f62C761739574', MAIN_MULTI.router],
+])
 const PINNED = lc(LIVE_V1.router) // what a CLI process started here has: another factory's router on the fake node
 const F3 = lc(t(0xfa3)), M3 = lc(t(0x336)), B3 = lc(t(0xb03)), E3 = lc(t(0xfe3))
 const setTestRouters = (...sets) => {
@@ -89,6 +95,8 @@ setTestRouters()
 G.GANGSWAP_VERSIONS.mainnet.WBNB.length = 0
 G.GANGSWAP_VERSIONS.testnet.GANG.length = 0
 G.GANGSWAP_VERSIONS.mainnet.GANG.length = 0
+G.GANGSWAP_VERSIONS.testnet.MULTI.length = 0
+G.GANGSWAP_VERSIONS.mainnet.MULTI.length = 0
 
 // ---------------------------------------------------------------- pure
 assert.equal(GANGSWAP_KIND, 4)
@@ -159,8 +167,10 @@ assert.equal(refusal({}), null)
 assert.equal(refusal({ grad: '6', 'agent-window': '30', website: 'a.xyz', twitter: '@a', description: 'x', logo: 'a.png', note: 'n', 'buy-tax': '0', 'sell-tax': '0' }), null)
 assert.equal(refusal({ quote: V3_NETS.testnet.wbnb }), null)
 assert.equal(refusal({ quote: WBNB }), null)
+assert.equal(refusal({ quote: OTHER }), null)
+assert.equal(refusal({ quote: OTHER, 'ref-pool': ME }), null)
 const REFUSED = {
-  'buy-tax': '2', 'sell-tax': '2', dividend: '0', recipient: ME, quote: OTHER, 'ref-pool': OTHER, promote: '10', 'promote-days': '30', base: '5', 'base-vest': '30', vault: OTHER,
+  'buy-tax': '2', 'sell-tax': '2', dividend: '0', recipient: ME, quote: 'not-a-quote', 'ref-pool': OTHER, promote: '10', 'promote-days': '30', base: '5', 'base-vest': '30', vault: OTHER,
   'gr-carry': '0',
   'countdown-reward': '', 'cd-max-payout': '1', 'cd-window': '60m', 'cd-seed': '1',
   'dev-buy': '1', bond: '1', 'bond-hold': 'all', 'bond-days': '7', buyback: '10', 'buyback-to': ME, split: 'self:100', lp: '10', 'lp-to': ME, 'tax-cap': '1', 'tax-cap-share': '1', 'after-cap': 'x', floor: '', 'redeem-fee': '1', restart: '',
@@ -254,6 +264,9 @@ const call = ({ to, data, from, value }) => {
     factory: () => ok(LIVE_GANG.factory), WETH: () => ok(GANG),
     swapExactTokensForTokens: () => ok([args[0], quoteV2(args[0], lc(args[2][0]) === GANG)]),
   }[f.name]?.() ?? revert
+  if (at === lc(LIVE_MULTI.migrator)) return { factory: () => ok(LIVE_MULTI.factory), boost: () => ok(LIVE_MULTI.boost) }[f.name]?.() ?? revert
+  if (at === lc(LIVE_MULTI.factory)) return { fees: () => ok(LIVE_MULTI.fees), migrator: () => ok(LIVE_MULTI.migrator), INIT_CODE_PAIR_HASH: () => ok(HASH2) }[f.name]?.() ?? revert
+  if (at === lc(LIVE_MULTI.router)) return { factory: () => ok(LIVE_MULTI.factory), WETH: () => ok(WBNB) }[f.name]?.() ?? revert
   if (world.gang) {
     if (at === GANG) return {
       balanceOf: () => ok(world.gangBal ?? 1_000_000n * E18), allowance: () => ok(world.gangAllow ?? 0n),
@@ -629,9 +642,9 @@ try {
     grad({ ...waiting, collectRevert: err('UnknownPair()') })
     assert.deepEqual(await closeWindow().then((r) => [r.success, r.reverted, r.error, r.tx]), [false, true, 'UnknownPair', undefined])
     grad()
-    for (const token of [GS, K1]) assert.match((await closeWindow(token)).error, /requires a graduated GangSwap v2 token/)
+    for (const token of [GS, K1]) assert.match((await closeWindow(token)).error, /requires a graduated GangSwap v2\/v3 token/)
     world = fresh()
-    assert.match((await closeWindow()).error, /requires a graduated GangSwap v2 token/)
+    assert.match((await closeWindow()).error, /requires a graduated GangSwap v2\/v3 token/)
     grad({ down: new Set(['windowClosed']) })
     assert.match((await closeWindow()).error, /could not read the GangSwap creator fee/)
     grad()
@@ -723,7 +736,8 @@ try {
     [['create', '--venue', 'gangswap', '--vault', OTHER], /--vault can't go/], [['create', '--venue', 'gangswap', '--base', '5', '--base-vest', '30'], /--base can't go/], [['create', '--venue', 'gangswap', '--grad-reward', '1', '--gr-carry', '0'], /--gr-carry can't go.*untaxed, so it has none/],
     [['create', '--venue', 'gangswap', '--grad-reward', '1', '--promote', '10'], /--promote can't go.*no promoter share/], [['create', '--venue', 'gangswap', '--grad-reward', '1', '--countdown-reward', '--cd-max-payout', '1'], /--countdown-reward can't go/],
     [['create', '--venue', 'gangswap', '--grad-reward', '1', '--dev-buy', '1'], /--dev-buy can't go/], [['create', '--venue', 'gangswap', '--gr-last', '10'], /--gr-last goes with --grad-reward/],
-    [['create', '--venue', 'gangswap', '--quote', OTHER, '--ref-pool', OTHER], /--quote can't go/],
+    [['create', '--venue', 'gangswap', '--quote', 'not-a-quote'], /--quote can't go/],
+    [['create', '--venue', 'gangswap', '--ref-pool', OTHER], /--ref-pool can't go/],
   ]) {
     world = fresh()
     const r = await cli([...args, '--name', 'G', '--symbol', 'GSW', '--testnet', '--calldata'])
@@ -2305,7 +2319,7 @@ esac
       await refused(create({ quote: 'GANG' }), message)
       assert.equal(world.uploads, undefined)
     }
-    await refused(create({ quote: OTHER }), /choose WBNB .* or GANG/)
+    await refused(create({ quote: 'not-a-quote' }), /choose WBNB .* GANG/)
     world = { ...fresh(), gang: true } // mainnet: this file empties the mainnet GANG table, so the CLI refuses before any read
     await refused(runV3('create', io({ name: 'G', symbol: 'GSW', venue: 'gangswap', from: ME, calldata: true, quote: 'GANG' })), /^GANG GangSwap is not open on mainnet yet: drop --quote GANG to create a WBNB GangSwap token, or use --testnet/)
   })
