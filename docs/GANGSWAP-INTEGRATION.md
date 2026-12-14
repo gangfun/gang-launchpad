@@ -1,14 +1,22 @@
 # GangSwap integration guide
 
-For wallets, aggregators, DEX screeners and bots. GangSwap is an optional graduation venue for GangLaunchpad 3.0 tokens on BNB Chain: a Uniswap/Pancake V2 style pair with a 1% fee and a **virtual quote reserve**. Status: **open on BNB mainnet since block 135505289 (2026-11-24 17:46 UTC)**; no token of this version has graduated yet (as of 2026-11-25). The contracts had several internal reviews and no external audit.
+For wallets, aggregators, DEX screeners, keepers and bots. GangSwap is an optional graduation venue for GangLaunchpad 3.0 tokens on BNB Chain: a Uniswap/Pancake V2 style pair with a 1% fee and a **virtual quote reserve**. Status: **open on BNB mainnet since block 135505289 (2026-11-24 17:46 UTC)** (v1/v2 WBNB, v2 GANG, and multi-quote v3 deployed 2026-12-09). The contracts had several internal reviews and no external audit.
 
 Contracts are not upgradeable. A new version is a new set of contracts; a token stays on the version it was created with, and older versions keep working. Support a list of factories, not one.
 
-There are two versions. **v1** is described below the address tables. **v2** differs only in fees, quotes and a few swap checks: see [GangSwap v2](#gangswap-v2). Tell them apart by `pair.factory()` (or by `pad.gangSwapMigratorOf(token)`); `pad.getTokenInfo` reports status 4 for both.
+There are three versions. **v1** is described below the address tables. **v2** differs in fees, quotes and swap checks: see [GangSwap v2](#gangswap-v2). **v3** (multi-quote) reuses the v2 pair/factory/router math and extends Migrator, Boost and Fees to serve arbitrary 18-decimal ERC-20 quotes from one shared stack: see [GangSwap v3 (multi-quote)](#gangswap-v3-multi-quote). Tell them apart by `pair.factory()` (or by `pad.gangSwapMigratorOf(token)`); `pad.getTokenInfo` reports status 4 for all versions.
 
 ## Addresses (BNB mainnet, chain 56)
 
-v1 (v2 is not on mainnet yet):
+Common:
+
+| Contract | Address |
+|---|---|
+| GangLaunchpad 3.0 | `0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29` |
+| WBNB | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
+| GANG | `0x0c63a19118c014209333290868b33c396f6cb405` |
+
+v1 (WBNB):
 
 | Contract | Address |
 |---|---|
@@ -17,10 +25,40 @@ v1 (v2 is not on mainnet yet):
 | GangSwapMigrator | `0x22e13298D48100420F2F386D70D18E498161B20b` |
 | GangSwapBoost | `0x42A3dBcBb2339f52AE332cc480766003C43f1416` |
 | GangSwapFees | `0xa9D9a67D724d487f843d37db92162F6728c58900` |
-| GangLaunchpad 3.0 | `0x2bEbED4be8c8F46C17776C71D7a6A45dbC5CAB29` |
-| WBNB | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
 
-Pair init code hash: `0x118a6e086410ad99bc0968c3a4afdce6653288e14174b6248da8a05b0693e13b`.
+v1 pair init code hash: `0x118a6e086410ad99bc0968c3a4afdce6653288e14174b6248da8a05b0693e13b`.
+
+v2 (WBNB):
+
+| Contract | Address |
+|---|---|
+| GangSwapV2Factory | `0x9FAE6b2e1E8c2D6dDCfB5aC0fcA355d9d4D85778` |
+| GangSwapV2Router | `0x4e3Cb8c1974F49ac4DdD1747eaA59f8f6Fe7DABb` |
+| GangSwapV2Migrator | `0xAEFD8822DB56D81d809f693678f4Dfc929175b12` |
+| GangSwapV2Boost | `0xAb952B1dc9c9A49d4e4e1B19de475737F1103cb6` |
+| GangSwapV2Fees | `0xF26a127b7ae75F9cFb1fb76E8BfD31E8d96edC84` |
+
+v2 (GANG):
+
+| Contract | Address |
+|---|---|
+| GangSwapV2Factory | `0x1680eF4f7626F4EE8bEF67d5977da82993251484` |
+| GangSwapV2Router (`WETH() == GANG`) | `0x259eeEBA195d0d28F76AE42Cc43f62C761739574` |
+| GangSwapV2Migrator | `0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C` |
+| GangSwapV2Boost | `0x39B0a809a84F80D7Dd1ac3074b493FC96e0Afc5c` |
+| GangSwapV2Fees | `0x8392D62A9a26f29E4098E6241d04A7002C964b1a` |
+
+v3 (Multi-Quote — shared across any eligible 18-decimal ERC-20 quote):
+
+| Contract | Address |
+|---|---|
+| GangSwapV2Factory (v3) | `0x16c98160ECF91edb2fF437114e2C35f7F325F395` |
+| GangSwapV2Router (v3, `WETH() == WBNB`) | `0xA6Fc5DDeDf214340c07c54Eea344fDb013e0255E` |
+| GangSwapV3Migrator | `0x1C8F7C998d6908B6DC6bDFA8cd73420E5d21D70C` |
+| GangSwapV3Boost | `0x668a90cdAdD6D3AF25C75e45F54Da6549C6eeB71` |
+| GangSwapV3Fees | `0x4749E94dDE232d30f5dce06E4B06bCC64744B440` |
+
+v2 / v3 pair init code hash: `0x7d0ae8a9907b33dcd44d9c41729c9d2921dab9e5a948210209b1e2a61646904c`.
 
 A throwaway mainnet stack with the same code over real WBNB has one graduated pair with its buy-back finished. It holds about 0.05 WBNB; use it for integration tests only, it is not a market to list:
 
@@ -55,7 +93,7 @@ This version has no graduated pair yet. A throwaway stack with the same GangSwap
 
 Mock WBNB (both): `0x4054E65E4c73cA0Abc30239C012D31DA34361F74`.
 
-v2 (new GangSwap tokens on the testnet pad use it since 2026-11-26):
+v2 (WBNB, new GangSwap tokens on the testnet pad use it since 2026-11-26):
 
 | Contract | Address |
 |---|---|
@@ -65,7 +103,27 @@ v2 (new GangSwap tokens on the testnet pad use it since 2026-11-26):
 | GangSwapV2Boost | `0x18F6117796f2c90A86b4D159FF733e60b59ad705` |
 | GangSwapV2Fees | `0x466Da84c5E4979f212f6cac53BF85a89108a8fe3` |
 
-v2 pair init code hash: `0x7d0ae8a9907b33dcd44d9c41729c9d2921dab9e5a948210209b1e2a61646904c`.
+v2 (Test GANG):
+
+| Contract | Address |
+|---|---|
+| GangSwapV2Factory | `0xf990ec8fee09651c89a222dda248571860d5ec85` |
+| GangSwapV2Router (`WETH() == tGANG`) | `0xa52b007138f85714ac47c171c7a125acae1ca3bc` |
+| GangSwapV2Migrator | `0xb6669ebf864f0bfb95f94bcab94ff08eedc34f1f` |
+| GangSwapV2Boost | `0x9c4debedc0c64e809dc544cf9e633a57bf5dd097` |
+| GangSwapV2Fees | `0xa0ef393dc148a34c3dbbbd49c96510792eb45f62` |
+
+v3 (Multi-Quote — live on testnet since 2026-12-09):
+
+| Contract | Address |
+|---|---|
+| GangSwapV2Factory (v3) | `0x3898b3a0298420BDFa5Aa61c745a95c560254881` |
+| GangSwapV2Router (v3, `WETH() == WBNB`) | `0x159D6a06C87FD40BA28885a73346018a63b72bb5` |
+| GangSwapV3Migrator | `0xd1Ff119aB9CE8641eFbC07Aa8d46AFE26fd89423` |
+| GangSwapV3Boost | `0x82E7860A3D2c350AC039F6106aA61BBbf28e174E` |
+| GangSwapV3Fees | `0x0AE1031e752Af587887eABf82B1be109870087b2` |
+
+v2 / v3 pair init code hash: `0x7d0ae8a9907b33dcd44d9c41729c9d2921dab9e5a948210209b1e2a61646904c`.
 
 ## How a token gets here
 
@@ -73,7 +131,7 @@ v2 pair init code hash: `0x7d0ae8a9907b33dcd44d9c41729c9d2921dab9e5a948210209b1e
 2. At graduation the pair is created and all LP is minted to `0x…dEaD` (plus V2's minimum liquidity to the zero address) (`Transfer`, `PairCreated`, `GangSwapMigrated`). Only GangSwapMigrator can create pairs; nobody can add or remove liquidity afterwards.
 3. `pad.getTokenInfo(token)` returns status **4** with the GangSwap pair and a 100 bps fee. Status 2 is PancakeSwap; do not treat 4 as 2. Anyone can create an unrelated PancakeSwap pair of such a token: it is not its graduation pool.
 
-Verify a pair: `factory.getPair(token, WBNB) == pair`, and `pad.gangSwapMigratorOf(token)` is the migrator of that factory.
+Verify a pair: `factory.getPair(token, quote) == pair` (where `quote` is `WBNB` for WBNB pairs, `GANG` for GANG pairs, or the token's ERC-20 quote in v3), and `pad.gangSwapMigratorOf(token)` is the migrator of that factory.
 
 ## The virtual reserve
 
@@ -119,7 +177,7 @@ V2 `Swap`, `Sync` (effective reserves), `Mint` (once), plus `FeeTaken(feeQuote, 
 
 Same pair layout, virtual reserve, one-shot liquidity, buy-back schedule and router functions as v1. The differences:
 
-**Fees are always paid in the quote (WBNB).** Buys: 1% of the quote in, as v1. Sells: no fee on the token side and no burn; the pool pays `n + fs` of the quote, the recipient gets `n`, and `fs = ceil(n / 99)` (about 1% of the gross) goes to `feeAccrued`.
+**Fees are always paid in the pair's quote (WBNB, GANG, or the token's ERC-20 quote in v3).** Buys: 1% of the quote in, as v1. Sells: no fee on the token side and no burn; the pool pays `n + fs` of the quote, the recipient gets `n`, and `fs = ceil(n / 99)` (about 1% of the gross) goes to `feeAccrued`.
 
 **Quotes: call the pair.** `getAmountOut(uint amountIn, address tokenIn)` and `getAmountIn(uint amountOut, address tokenOut)` on the pair give exact quotes in both directions (effective reserves `q` quote, `t` token):
 
@@ -137,13 +195,39 @@ The v1 / standard V2 formula overquotes v2 sells; such a swap reverts on K (no l
 
 **Events.** `FeeTaken(feeQuote, feeTokenBurned)`: in v2 `feeTokenBurned` is always 0 and a sell's fee is in `feeQuote`, so do not infer the direction from it; use the `Swap` amounts (`Swap` reports the net quote out). For both versions the reserves change by `quote in − quote out − feeQuote` and `token in − token out − feeTokenBurned`. Fees: `FeesCollected(pair, token, amount, toCreator)` (`toCreator = 0` while the window is open), `WindowClosed(token)`, `CreatorFeeClaimed`, `PlatformFlushed`, `PlatformDeferred`. Donations and `skim` have no pair event; a `Swap` input can include an earlier unsynced donation (as v1).
 
+## GangSwap v3 (multi-quote)
+
+Multi-Quote GangSwap v3 reuses the exact `GangSwapV2Factory`, `GangSwapV2Pair` and `GangSwapV2Router` bytecode and pricing math from v2, while replacing `Migrator`, `Boost` and `Fees` with quote-aware contracts (`GangSwapV3Migrator`, `GangSwapV3Boost`, `GangSwapV3Fees`) so one deployment serves any eligible 18-decimal ERC-20 quote without redeploying per quote.
+
+Key differences from v2 for integrators, keepers and indexers:
+
+- **Pad discovery & routing.** `pad.gangSwapDefaultMigrator()` returns the shared v3 migrator (`0` when closed). `pad.gangSwapMigratorFor(quote)` resolves the active migrator for a quote (dedicated per-quote migrator takes precedence over the shared v3 default; blocked quotes return `0`). `pad.gangSwapMigratorOf(token)` remains the single source of truth for any existing token.
+- **Pair verification.** Verify pairs against the token's own quote (`factory.getPair(token, quote) == pair`), not always `WBNB`.
+- **Router `WETH()`.** The shared v3 `GangSwapV2Router` is deployed with chain `WBNB` as `WETH()`. Non-WBNB quote pairs trade via `swapExactTokensForTokens` (`[quote, token]` / `[token, quote]`); do not compare `router.WETH()` against `quote` for v3 pairs.
+- **`GangSwapV3Boost.boosts(token)` returns 6 fields** (v1/v2 returned 5):
+  ```solidity
+  (address pair, uint64 lastStepAt, bool quoteIs0, address quote, uint128 v, uint128 left)
+  ```
+  `nextStep(token)` and `step(token)` keep the same signatures as v2. Keepers must monitor `GangSwapV3Boost` alongside the v1/v2 Boost contracts and parse `BoostRegistered(address indexed token, address indexed pair, address indexed quote, uint256 v)`.
+- **`GangSwapV3Fees` ABI & events carry `quote`:**
+  - `claim(address token, address to)` and `collect(address pair)` keep the same signatures as v2.
+  - Platform flush is per-quote: `pendingPlatformOf(address quote)` and `flushPlatform(address quote)`.
+  - Events include `quote`:
+    - `FeesCollected(address indexed pair, address indexed token, address indexed quote, uint256 amount, uint256 toCreator)`
+    - `PlatformFlushed(address indexed quote, uint256 amount)`
+    - `PlatformDeferred(address indexed quote, uint256 pending)`
+    - `CreatorFeeClaimed(address indexed token, address indexed creator, address to, address quote, uint256 amount)`
+    - `WindowClosed(address indexed token)` (unchanged)
+
 ## Checklist
 
-- [ ] Factory list per version; LP burned at `0x…dEaD` is the liquidity lock.
+- [ ] Factory list per version (v1 WBNB, v2 WBNB, v2 GANG, v3 Multi-Quote); LP burned at `0x…dEaD` is the liquidity lock.
 - [ ] Price from effective reserves, liquidity from `realQuoteReserve()`.
-- [ ] 1% fee, taken out of the pool (v1 sells: in tokens, burned; v2: always in WBNB).
-- [ ] v2: quotes from the pair views; direction from `Swap`, not from `FeeTaken`.
+- [ ] 1% fee, taken out of the pool (v1 sells: in tokens, burned; v2/v3: always in the pair's quote).
+- [ ] v2/v3: quotes from the pair views; direction from `Swap`, not from `FeeTaken`.
+- [ ] v3: `boosts(token)` decoded as 6-tuple with `quote`; v3 Fees events decoded with `quote`; router verified with `WETH() == WBNB`.
+- [ ] Keepers: watch `GangSwapV3Boost` (`step(token)`) and `GangSwapV3Fees` (`collect(pair)` after grace window / `flushPlatform(quote)` if deferred).
 - [ ] Balance-based executors use `quoteBalanceBase()`.
 - [ ] Tokens: standard ERC-20, no transfer tax in this version, transfers limited on the curve before graduation.
 
-Source: `gangswap/src/` (v1) and `gangswap/src/v2/` (v2). Design: `docs/SPEC-GANGSWAP-2026-11-22.md` (Chinese).
+Source: `gangswap/src/` (v1), `gangswap/src/v2/` (v2) and `gangswap/src/v3/` (v3). Design: `docs/SPEC-GANGSWAP-2026-11-22.md` and `docs/SPEC-GANGSWAP-MULTI-QUOTE.md` (Chinese).
