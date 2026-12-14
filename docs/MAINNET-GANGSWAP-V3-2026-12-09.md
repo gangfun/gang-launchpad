@@ -37,17 +37,18 @@
 | 批次 | 文件 | SHA-256 | 内容 | 状态 |
 |---|---|---|---|---|
 | **批次 A**（升级 + 白名单授权） | `docs/MAINNET-GANGSWAP-V3-BATCH-A-UPGRADE-LIST-2026-12-09.json` | `755a8a1bce425bc5198d253058eae5eba7e6e84adf53ff7c6ed8ba841e7aa828` | 1. `ProxyAdmin.upgradeAndCall(pad3, 0x8224…c8be, "")`<br>2. `v3Migrator.addLaunchpad(pad3)`<br>3. `bucket.setOperator(v3Fees, true)` | **已上链执行**（Safe nonce `73`，区块 `139326304` 校验通过） |
-| **批次 B**（正式开启 v3） | `docs/MAINNET-GANGSWAP-V3-BATCH-B-OPEN-2026-12-09.json` | `da497b89a34d655194106b0a05a5f6362291e6799edfffa7486cab062aba34e0` | 1. `pad3.setGangSwapDefaultMigrator(0x1C8F…D70C)` | 待链下服务全部就绪后签发 |
+| **批次 B**（正式开启 v3） | `docs/MAINNET-GANGSWAP-V3-BATCH-B-OPEN-2026-12-09.json` | `da497b89a34d655194106b0a05a5f6362291e6799edfffa7486cab062aba34e0` | 1. `pad3.setGangSwapDefaultMigrator(0x1C8F…D70C)` | **已上链执行**（区块 `139332151` 校验通过） |
 | **紧急关闭**（备用） | `docs/MAINNET-GANGSWAP-V3-BATCH-CLOSE-2026-12-09.json` | `0b5a61a7502f6cc1acd7671927375267722e2d9ddc1532ff332f7beb587d713f` | 1. `pad3.setGangSwapDefaultMigrator(0x0)` | 备用 |
 
-### 批次 A 上链后校验（区块 `139326304`）
+### 批次 A & 批次 B 上链后校验
 
-- `pad3` 实现槽位：`0x8224A291f7fE5fb231822b879B30fDbC569aC8be`
-- `v3Migrator.launchpads(pad3)`：`true`
-- `bucket.operators(v3Fees)`：`true`
-- `pad3.gangSwapDefaultMigrator()`：`0x0000000000000000000000000000000000000000`（尚未对外开放）
-- `pad3.gangSwapMigrator()`：`0xAEFD8822DB56D81d809f693678f4Dfc929175b12`（WBNB v2 不受影响）
-- `pad3.gangSwapMigratorFor(GANG)`：`0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C`（GANG v2 不受影响）
-- `pad3.gangSwapAnyQuoteConfig()`：`(false, 20 ether)`（Phase 1 白名单模式）
-
-> 注意：主网 `QuoteRegistry`（`0x8b93919862830ea6A720B28C7D0C42fCbb849F17`）当前已上架 `USDT`、`USDC`、`USD1`、`ANTB`（`isQuoted = true, gradAmt = 0`）。签发批次 B 后，这 4 个计价币将立即可在 GangSwap v3 通过 `--ref-pool` 动态定价建币，因此在签发批次 B 前需确保链下 Keeper / 索引器 / 前端 / CLI 已接入上述 5 个 v3 地址及 v3 Boost / Fees 接口变更。
+- 批次 A 校验（区块 `139326304`）：
+  - `pad3` 实现槽位：`0x8224A291f7fE5fb231822b879B30fDbC569aC8be`
+  - `v3Migrator.launchpads(pad3)`：`true`
+  - `bucket.operators(v3Fees)`：`true`
+- 批次 B 校验（区块 `139332151`）：
+  - `pad3.gangSwapDefaultMigrator()`：`0x1C8F7C998d6908B6DC6bDFA8cd73420E5d21D70C`（Multi-Quote GangSwap v3 已正式开启）
+  - `pad3.gangSwapMigrator()`：`0xAEFD8822DB56D81d809f693678f4Dfc929175b12`（WBNB v2 不受影响）
+  - `pad3.gangSwapMigratorFor(GANG)`：`0x9BaFDE820C834bc5EccF7E98345e9DeBd87D3C5C`（GANG v2 不受影响）
+  - `pad3.gangSwapMigratorFor(USDT / USDC / USD1)`：`0x1C8F7C998d6908B6DC6bDFA8cd73420E5d21D70C`
+  - `pad3.gangSwapAnyQuoteConfig()`：`(false, 20 ether)`（Phase 1 白名单模式）
